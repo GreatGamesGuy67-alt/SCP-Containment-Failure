@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SCP Containment Failure</title>
+  <link rel="stylesheet" href="style.css">
+  
+  <!-- Core Libraries -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
+</head>
+<body>
+  <!-- Hidden SEO & Lore Metadata -->
+  <div class="SEO">
+    <h1>SCP Containment Failure</h1>
+    <h2>SCP | Secure. Contain. Protect | <a href="https://www.google.com/?q=Scp+Meaning">SCP Meaning</a></h2>
+    <h2>The Location Takes Place In Site-19</h2>
+    <h2>Character: The player is a Class-D <a href="https://www.google.com/search?q=scp+class+d+wiki">Class-D Wiki</a></h2>
+    <p>Controls: <br>
+      The player moves around the facility with WASD for movement vectors (W for moving forward, A and D for strafing, and S for walking backward). There are arrow keys to look around, Spacebar to jump, E to interact, and C to crouch. You may use 7 item slots divided like this: one small item, 4 medium-sized items, 2 large items, OR 21 points of items (tiny counts as 1 point, small counts as 2 points, medium counts as 3 points, large counts as 4 points) for the hotbar, and the inventory has 15 item slots.
+    </p>
+    <p>Details: <br>
+      This is a 3D facility survival game set in Site-19.
+    </p>
+  </div>
+
+  <!-- Hidden Dev Notes -->
+  <div class="game-notes">
+    <h1>Game Notes And Intent: A game with mobile OR PC controls where you start as a Class-D in CDCZ, with different scripts activating for different parts of the map.</h1>
+  </div>
+
+  <!-- Main 3D Game Container -->
+  <div id="game">
+    <canvas id="ThreeCanvas"></canvas>
+  </div>
+
+  <!-- Map & Entity Modules (Loaded before main engine so data is ready) -->
+  <script src="maps/CDCZ.js" defer></script>
+  <script src="maps/Sector1.js" defer></script>
+  <script src="maps/Sector2.js" defer></script>
+  <script src="maps/Sector3.js" defer></script>
+  <script src="maps/Sector4.js" defer></script>
+  <script src="maps/elevator.js" defer></script>
+  <script src="maps/outside.js" defer></script>
+  <script src="maps/outside_earth.js" defer></script>
+  <script src="NPC-s.js" defer></script>
+
+  <!-- Main JavaScript Game Engine -->
+  <script src="script.js" defer></script>
+</body>
+</html>
