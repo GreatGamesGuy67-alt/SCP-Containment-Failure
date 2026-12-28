@@ -18,6 +18,7 @@ let isCrouching = false;
 let item_held = 0;
 let controls = "PC"; // "PC", "MOBILE", "VR", or "Controller"
 let gameStarted = false; // Pauses gameplay until role is selected
+let isChatOpen = false; // Pauses movement keys while typing in NPC chat
 
 // Player Physical Collider (Cylinder/Capsule + Bounding Box)
 const PLAYER_COLLIDER = {
@@ -554,14 +555,16 @@ const MAP_REGISTRY = {
   }
 };
 
-// Dedicated group that holds only the currently loaded map script's objects
+// Dedicated group that holds only the currently loaded map script's objects & map NPCs
 const mapContainer = new THREE.Group();
 mapContainer.name = "ActiveMapContainer";
 scene.add(mapContainer);
 
-// Colliders and interactables registered by the loaded map scripts
+// Colliders, interactables, waypoints & active NPC agents registered by map scripts
 window.mapColliders = [];
 window.mapInteractables = [];
+window.mapWaypoints = [];
+window.activeNPCAgents = [];
 
 function clearCurrentMap() {
   while (mapContainer.children.length > 0) {
@@ -569,6 +572,8 @@ function clearCurrentMap() {
   }
   window.mapColliders = [];
   window.mapInteractables = [];
+  window.mapWaypoints = [];
+  window.activeNPCAgents = [];
 }
 
 // Helper for map scripts to register solid walls/floors/props for collision
@@ -583,7 +588,33 @@ function registerCollider(meshOrBox, isSolid = true) {
   }
 }
 
+// Helper for map scripts to register named Points of Interest (POIs) for villager-style objectives
+// Example in maps/CDCZ.js: registerWaypoint("cafeteria", 6, 0, -10, "social")
+function registerWaypoint(name, x, y, z, tag = "general") {
+  window.mapWaypoints.push({ name, x: Number(x) || 0, y: Number(y) || 0, z: Number(z) || 0, tag });
+}
+
 // --- 3D Collision Detection & Resolution (Horizontal + Vertical) ---
+function isPointBlocked(x, z, radius = 0.32, yBase = 0, height = 1.75) {
+  const testBox = new THREE.Box3(
+    new THREE.Vector3(x - radius, yBase + 0.36, z - radius),
+    new THREE.Vector3(x + radius, yBase + height, z + radius)
+  );
+  for (let i = 0; i < window.mapColliders.length; i++) {
+    const entry = window.mapColliders[i];
+    if (entry.solid === false) continue;
+    if (entry.mesh) {
+      if (!entry.mesh.visible) continue;
+      entry.mesh.updateWorldMatrix(true, false);
+      entry.box.setFromObject(entry.mesh);
+    }
+    if (entry.box && !entry.box.isEmpty() && testBox.intersectsBox(entry.box)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function resolveHorizontalCollisions() {
   const playerBox = updatePlayerColliderBox();
   const r = PLAYER_COLLIDER.radius;
@@ -592,7 +623,6 @@ function resolveHorizontalCollisions() {
     const entry = window.mapColliders[i];
     if (entry.solid === false) continue;
 
-    // Refresh bounding box if tied to a moving mesh (e.g., sliding door)
     if (entry.mesh) {
       if (!entry.mesh.visible) continue;
       entry.mesh.updateWorldMatrix(true, false);
@@ -602,9 +632,7 @@ function resolveHorizontalCollisions() {
     const wallBox = entry.box;
     if (!wallBox || wallBox.isEmpty()) continue;
 
-    // Ignore floors/ledges below stepHeight so player can walk up small steps smoothly
     if (wallBox.max.y <= Player_Y + PLAYER_COLLIDER.stepHeight) continue;
-    // Ignore ceilings above player's head
     if (wallBox.min.y >= Player_Y + getPlayerColliderHeight()) continue;
 
     if (playerBox.intersectsBox(wallBox)) {
@@ -617,17 +645,9 @@ function resolveHorizontalCollisions() {
       const minOverlapZ = Math.min(overlapFront, overlapBack);
 
       if (minOverlapX < minOverlapZ) {
-        if (overlapLeft < overlapRight) {
-          Player_X = wallBox.min.x - r;
-        } else {
-          Player_X = wallBox.max.x + r;
-        }
+        Player_X = overlapLeft < overlapRight ? wallBox.min.x - r : wallBox.max.x + r;
       } else {
-        if (overlapFront < overlapBack) {
-          Player_Z = wallBox.min.z - r;
-        } else {
-          Player_Z = wallBox.max.z + r;
-        }
+        Player_Z = overlapFront < overlapBack ? wallBox.min.z - r : wallBox.max.z + r;
       }
       updatePlayerColliderBox();
     }
@@ -639,7 +659,6 @@ function resolveVerticalCollisions() {
   const h = getPlayerColliderHeight();
   let landed = false;
 
-  // Base ground plane at Y = 0
   if (Player_Y <= 0) {
     Player_Y = 0;
     velocity_Y = 0;
@@ -660,13 +679,11 @@ function resolveVerticalCollisions() {
     if (!box || box.isEmpty()) continue;
 
     if (playerBox.intersectsBox(box)) {
-      // Landing on top of a floor/platform/object
       if (velocity_Y <= 0 && Player_Y >= box.max.y - PLAYER_COLLIDER.stepHeight) {
         Player_Y = box.max.y;
         velocity_Y = 0;
         landed = true;
       } else if (velocity_Y > 0 && Player_Y + h <= box.min.y + 0.25) {
-        // Hitting head on ceiling
         Player_Y = box.min.y - h;
         velocity_Y = 0;
       }
@@ -675,6 +692,101 @@ function resolveVerticalCollisions() {
   }
 
   isGrounded = landed;
+}
+
+// --- A* Grid Pathfinding Engine (Obstacle-Aware Navigation) ---
+function findAStarPath(startX, startZ, goalX, goalZ, cellSize = 0.85, maxNodes = 450) {
+  const toGrid = (v) => Math.round(v / cellSize);
+  const toWorld = (g) => g * cellSize;
+
+  const startGX = toGrid(startX);
+  const startGZ = toGrid(startZ);
+  let goalGX = toGrid(goalX);
+  let goalGZ = toGrid(goalZ);
+
+  // If goal cell is inside a wall, nudge to nearest free neighbor
+  if (isPointBlocked(toWorld(goalGX), toWorld(goalGZ), 0.28)) {
+    const offsets = [
+      [1, 0], [-1, 0], [0, 1], [0, -1],
+      [1, 1], [-1, 1], [1, -1], [-1, -1]
+    ];
+    for (let i = 0; i < offsets.length; i++) {
+      const nx = goalGX + offsets[i][0];
+      const nz = goalGZ + offsets[i][1];
+      if (!isPointBlocked(toWorld(nx), toWorld(nz), 0.28)) {
+        goalGX = nx;
+        goalGZ = nz;
+        break;
+      }
+    }
+  }
+
+  const key = (gx, gz) => `${gx},${gz}`;
+  const openSet = [{ gx: startGX, gz: startGZ, g: 0, f: Math.hypot(goalGX - startGX, goalGZ - startGZ), parent: null }];
+  const closedSet = new Set();
+  const gScores = new Map();
+  gScores.set(key(startGX, startGZ), 0);
+
+  const dirs = [
+    [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+    [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414]
+  ];
+
+  let explored = 0;
+  let bestFallback = openSet[0];
+
+  while (openSet.length > 0 && explored < maxNodes) {
+    openSet.sort((a, b) => a.f - b.f);
+    const current = openSet.shift();
+    const cKey = key(current.gx, current.gz);
+
+    if (current.f - current.g < bestFallback.f - bestFallback.g) {
+      bestFallback = current;
+    }
+
+    if (current.gx === goalGX && current.gz === goalGZ) {
+      return reconstructPath(current, toWorld, goalX, goalZ);
+    }
+
+    closedSet.add(cKey);
+    explored++;
+
+    for (let d = 0; d < dirs.length; d++) {
+      const nx = current.gx + dirs[d][0];
+      const nz = current.gz + dirs[d][1];
+      const nKey = key(nx, nz);
+
+      if (closedSet.has(nKey)) continue;
+
+      const worldX = toWorld(nx);
+      const worldZ = toWorld(nz);
+      if (isPointBlocked(worldX, worldZ, 0.26)) continue;
+
+      const tentativeG = current.g + dirs[d][2];
+      const prevG = gScores.has(nKey) ? gScores.get(nKey) : Infinity;
+
+      if (tentativeG < prevG) {
+        gScores.set(nKey, tentativeG);
+        const h = Math.hypot(goalGX - nx, goalGZ - nz);
+        openSet.push({ gx: nx, gz: nz, g: tentativeG, f: tentativeG + h, parent: current });
+      }
+    }
+  }
+
+  return reconstructPath(bestFallback, toWorld, null, null);
+}
+
+function reconstructPath(node, toWorld, exactGoalX, exactGoalZ) {
+  const path = [];
+  let curr = node;
+  while (curr && curr.parent) {
+    path.unshift({ x: toWorld(curr.gx), z: toWorld(curr.gz) });
+    curr = curr.parent;
+  }
+  if (exactGoalX !== null && exactGoalZ !== null && path.length > 0) {
+    path[path.length - 1] = { x: exactGoalX, z: exactGoalZ };
+  }
+  return path;
 }
 
 // --- Articulated Character Rig Builder (With Sculpted Face, Hair & Role Gear) ---
@@ -812,7 +924,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
   const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1a1c20, metalness: 0.6, roughness: 0.4 });
   const strapMat = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.85 });
 
-  // 1. Tactical Helmet + Visor + Night Vision Goggles
   if (gear.helmet && head) {
     const helmetMat = new THREE.MeshStandardMaterial({
       color: gear.helmetColor || 0x22262c,
@@ -880,7 +991,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     head.add(helmetGroup);
   }
 
-  // 2. Officer Beret
   if (gear.beret && head) {
     const beretMat = new THREE.MeshStandardMaterial({ color: gear.beretColor || 0x1e4d2b, roughness: 0.8 });
     const beret = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.125, 0.05, 12), beretMat);
@@ -891,7 +1001,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     head.add(beret, badge);
   }
 
-  // 3. Hazmat Hood & Oxygen Tank
   if (gear.hazmatHood && head) {
     const hazMat = new THREE.MeshStandardMaterial({ color: gear.hazmatColor || 0xd4af37, roughness: 0.5 });
     const hood = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.27, 0.25), hazMat);
@@ -914,7 +1023,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     chest.add(tank, valve);
   }
 
-  // 4. Gas Mask
   if (gear.gasMask && head) {
     const maskMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.6 });
     const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.06), maskMat);
@@ -928,7 +1036,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     head.add(muzzle, filterL, filterR);
   }
 
-  // 5. Glasses
   if (gear.glasses && head) {
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.5 });
     const glassMat = new THREE.MeshStandardMaterial({ color: 0xaad4ff, transparent: true, opacity: 0.45 });
@@ -941,7 +1048,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     head.add(bridge, lensL, lensR);
   }
 
-  // 6. Tactical Kevlar Vest & Mag Pouches
   if (gear.vest) {
     const vestMat = new THREE.MeshStandardMaterial({
       color: gear.vestColor || 0x1c2026,
@@ -978,7 +1084,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     }
   }
 
-  // 7. Shoulder Pads & Knee Pads
   if (gear.shoulderPads) {
     const padMat = new THREE.MeshStandardMaterial({ color: gear.vestColor || 0x1c2026, roughness: 0.7 });
     const padL = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.12, 0.145), padMat);
@@ -998,7 +1103,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     rightShin.add(kneeR);
   }
 
-  // 8. Tactical Duty Belt & Drop-Leg Holster
   if (gear.belt) {
     const belt = new THREE.Mesh(new THREE.BoxGeometry(0.385, 0.055, 0.245), strapMat);
     belt.position.set(0, 0.04, 0);
@@ -1018,7 +1122,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     rightThigh.add(holsterStrap, holsterBody, pistolGrip);
   }
 
-  // 9. Lab Coat / Executive Suit Lapels, Tie & ID Badge
   if (gear.labCoat || gear.suit) {
     const shirtMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
     const tieMat = new THREE.MeshStandardMaterial({ color: gear.tieColor || 0x1e3a5f, roughness: 0.5 });
@@ -1046,7 +1149,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     chest.add(badgeCard);
   }
 
-  // 10. Class-D Security Collar & Wrist Cuffs
   if (gear.collar) {
     const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.03, 12), darkMetalMat);
     collar.position.set(0, 0.01, 0);
@@ -1067,7 +1169,6 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
     rightForearm.add(cuffR);
   }
 
-  // 11. Tactical / Civilian Backpack
   if (gear.backpack) {
     const packMat = new THREE.MeshStandardMaterial({ color: gear.backpackColor || 0x2c3036, roughness: 0.85 });
     const pack = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.14), packMat);
@@ -1077,7 +1178,7 @@ function buildRoleEquipment(parts, cfg, isLocalPlayer) {
   }
 }
 
-function createCharacterRig(roleKey = "classD", isLocalPlayer = false, hairStyle = "short") {
+function createCharacterRig(roleKey = "classD", isLocalPlayer = false, hairStyle = "short", parentGroup = scene) {
   const cfg = ROLE_CONFIG[roleKey] || ROLE_CONFIG.classD;
   const root = new THREE.Group();
   root.name = `Rig_${roleKey}`;
@@ -1146,7 +1247,6 @@ function createCharacterRig(roleKey = "classD", isLocalPlayer = false, hairStyle
   head.add(hairMesh);
   parts.hair = hairMesh;
 
-  // Helper to build a 3-segment arm + 5 articulated fingers
   function buildArm(sideSign) {
     const armSegments = [];
     const fingers = [];
@@ -1168,7 +1268,6 @@ function createCharacterRig(roleKey = "classD", isLocalPlayer = false, hairStyle
 
     armSegments.push(upperArm, forearm, hand);
 
-    // 5 Fingers per hand
     for (let f = 0; f < 5; f++) {
       const isThumb = f === 0;
       const fingerGeo = new THREE.BoxGeometry(
@@ -1198,14 +1297,12 @@ function createCharacterRig(roleKey = "classD", isLocalPlayer = false, hairStyle
   parts.leftFingers = leftArmData.fingers;
   parts.rightFingers = rightArmData.fingers;
 
-  // Held Item Anchor on Right Hand
   const heldItemAnchor = new THREE.Group();
   heldItemAnchor.name = "HeldItemAnchor";
   heldItemAnchor.position.set(0, -0.04, 0.05);
   rightArmData.hand.add(heldItemAnchor);
   parts.heldItemAnchor = heldItemAnchor;
 
-  // Helper to build a 3-segment leg (Thigh -> Shin -> Foot)
   function buildLeg(sideSign) {
     const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.14), pantsMat);
     thigh.position.set(sideSign * 0.10, -0.28, 0);
@@ -1229,11 +1326,8 @@ function createCharacterRig(roleKey = "classD", isLocalPlayer = false, hairStyle
   parts.leftLeg = buildLeg(-1);
   parts.rightLeg = buildLeg(1);
 
-  // Attach role-specific helmets, vests, holsters, gas masks, lab coats, etc.
   buildRoleEquipment(parts, cfg, isLocalPlayer);
 
-  // True First-Person View: Hide head/neck/chest mesh geometry so nothing clips in front of your face,
-  // while keeping your arms/hands and lower body visible when looking down.
   if (isLocalPlayer) {
     head.visible = false;
     lowerNeck.visible = false;
@@ -1241,9 +1335,659 @@ function createCharacterRig(roleKey = "classD", isLocalPlayer = false, hairStyle
     chest.material = new THREE.MeshBasicMaterial({ visible: false });
   }
 
-  scene.add(root);
+  parentGroup.add(root);
   rig.push(parts);
   return parts;
+}
+
+// --- Smart NPC System: Map Spawning, Internal Villager-Style Objectives, Thoughts, Effects & NLP + SLM Chat ---
+const CLASS_D_NAMES = [
+  "D-9341", "D-4812", "D-1049", "D-7720", "D-3194",
+  "D-6028", "D-8815", "D-2501", "D-5439", "D-1187"
+];
+
+const STAFF_NAMES = {
+  guard: ["Officer Miller", "Officer Vance", "Officer Kowalski", "Officer Reed"],
+  scientist: ["Dr. Maynard", "Dr. Harp", "Dr. Glass", "Dr. Bright"],
+  MTF: ["Sgt. Hayes", "Cpl. Brooks", "Pvt. Mercer", "Lt. Drake"]
+};
+
+const VILLAGER_OBJECTIVE_TEMPLATES = {
+  classD: [
+    { id: "inspect_door", label: "Check cell door & corridors", thought: "Is this door unlocked yet? Gotta find a way out.", tag: "exit" },
+    { id: "scavenge_loot", label: "Search for keycards or tools", thought: "If I find a Level 1 or 2 card, I can slip into Sector 1.", tag: "loot" },
+    { id: "socialize", label: "Talk with nearby Class-D", thought: "Maybe the other D-Boys know where the exit elevator is.", tag: "social" },
+    { id: "avoid_guards", label: "Lay low & watch for guards", thought: "Keep your head down when security walks by...", tag: "cover" },
+    { id: "rest_bunk", label: "Catch breath & check vitals", thought: "My legs are sore. Need water or an MRE soon.", tag: "rest" }
+  ],
+  guard: [
+    { id: "patrol_sector", label: "Patrol assigned sector", thought: "All Class-D subjects must remain behind the yellow line.", tag: "patrol" },
+    { id: "check_checkpoint", label: "Inspect security checkpoint", thought: "Radio check... sensors in CDCZ look nominal.", tag: "checkpoint" },
+    { id: "escort_duty", label: "Monitor test subject movement", thought: "Keep eyes peeled for unauthorized keycards.", tag: "patrol" }
+  ],
+  scientist: [
+    { id: "review_clipboard", label: "Review containment logs", thought: "These anomaly readings are spiking off the charts...", tag: "work" },
+    { id: "head_to_lab", label: "Walk to testing chamber", thought: "We need two Class-D subjects for the next test.", tag: "lab" }
+  ],
+  default: [
+    { id: "wander_patrol", label: "Survey surroundings", thought: "Staying alert in Site-19.", tag: "general" }
+  ]
+};
+
+// Lightweight On-Device NLP Intent Classifier + Context-Aware Small Language Model (SLM) Generator
+const NPC_SLM_ENGINE = {
+  intents: [
+    {
+      name: "greeting",
+      keywords: ["hi", "hello", "hey", "yo", "sup", "whats up", "what's up", "greetings", "morning"],
+      weight: 1.0
+    },
+    {
+      name: "escape_exit",
+      keywords: ["escape", "exit", "out", "leave", "door", "elevator", "sector", "way out", "open", "gate"],
+      weight: 1.3
+    },
+    {
+      name: "keycard_items",
+      keywords: ["card", "keycard", "omni", "item", "weapon", "gun", "shiv", "mop", "medkit", "loot", "give", "trade"],
+      weight: 1.25
+    },
+    {
+      name: "scp_danger",
+      keywords: ["scp", "173", "096", "682", "106", "049", "939", "monster", "breach", "danger", "blink", "peanut"],
+      weight: 1.3
+    },
+    {
+      name: "status_thoughts",
+      keywords: ["doing", "objective", "plan", "think", "thought", "how are you", "status", "feel", "effect", "hurt"],
+      weight: 1.15
+    },
+    {
+      name: "help_follow",
+      keywords: ["help", "follow", "come", "team", "ally", "stick together", "wait", "stop"],
+      weight: 1.2
+    }
+  ],
+
+  tokenize(text) {
+    return text
+      .toLowerCase()
+      .replace(/[^a-z0-9\s'-]/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+  },
+
+  classifyIntent(text) {
+    const tokens = this.tokenize(text);
+    const joined = tokens.join(" ");
+    let bestIntent = "general";
+    let bestScore = 0;
+
+    for (let i = 0; i < this.intents.length; i++) {
+      const intent = this.intents[i];
+      let score = 0;
+      for (let k = 0; k < intent.keywords.length; k++) {
+        const kw = intent.keywords[k];
+        if (kw.includes(" ")) {
+          if (joined.includes(kw)) score += 2.0 * intent.weight;
+        } else if (tokens.includes(kw)) {
+          score += 1.2 * intent.weight;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestIntent = intent.name;
+      }
+    }
+
+    return { intent: bestIntent, confidence: Math.min(1, bestScore / 2.5), tokens };
+  },
+
+  generateReply(agent, userText) {
+    const { intent, tokens } = this.classifyIntent(userText);
+    const role = agent.role;
+    const objLabel = agent.currentObjective ? agent.currentObjective.label.toLowerCase() : "surviving";
+    const effectNames = agent.effects.map((e) => e.name);
+    const hasBadEffect = agent.effects.some((e) => EFFECT_DEFINITIONS[e.name]?.type === "bad");
+
+    // Memory recall: check if player already asked about this topic
+    const repeatedTopic = agent.memory.lastIntent === intent;
+    agent.memory.lastIntent = intent;
+    agent.memory.interactions++;
+
+    // Status effect flavor prefix
+    let conditionPrefix = "";
+    if (effectNames.includes("drunk")) {
+      conditionPrefix = "*hic* ";
+    } else if (effectNames.includes("bleeding_out") || agent.health < 45) {
+      conditionPrefix = "*winces in pain* ";
+    } else if (effectNames.includes("Scp008")) {
+      conditionPrefix = "*coughs violently* ";
+    }
+
+    // Role- & Context-Conditioned SLM Phrase Assembly
+    if (role === "classD") {
+      const responses = {
+        greeting: [
+          `Keep your voice down, ${Player === "classD" ? "man" : "doc"}. Right now I'm trying to ${objLabel}.`,
+          `Hey. You new to this cell block? I'm ${agent.name}—just trying to stay alive in ${current_map}.`,
+          `Yo. Watch the cameras while we talk.`
+        ],
+        escape_exit: [
+          `The main blast doors lead toward Sector 1, but they're locked down without a keycard.`,
+          `If the power trips or a guard opens the bulkhead, we make a break for the Sector 1 checkpoint.`,
+          `I've been mapping the vents and doors in ${current_map}. Stick close if an alarm goes off.`
+        ],
+        keycard_items: [
+          `I only got ${agent.inventory[0] || "nothing"} on me. Check the offices or guard desks for a Level 1 or Level 2 card.`,
+          `If you find a glass-shiv or medkit, hold onto it—things get ugly fast once containment fails.`,
+          `Scientists carry Level 2 cards in their lab coats. Guards have Level 3.`
+        ],
+        scp_danger: [
+          `Word is SCP-173 is loose somewhere in containment. Whatever you do, don't blink when it's in sight!`,
+          `Heard screams over the intercom earlier. Something breached in Heavy Containment.`,
+          `If you hear heavy footsteps or crying, turn around and run the other way.`
+        ],
+        status_thoughts: [
+          `Honestly? "${agent.thought}" My current goal is to ${objLabel}.`,
+          hasBadEffect
+            ? `Not great... I'm dealing with ${effectNames.join(", ")} and my health is at ${Math.round(agent.health)}%.`
+            : `Health's at ${Math.round(agent.health)}%. Just focused on my objective: ${objLabel}.`
+        ],
+        help_follow: [
+          `Alright, I'll watch your back for a bit. Lead the way!`,
+          `Count me in—better two Class-D together than getting picked off alone.`
+        ],
+        general: [
+          `Yeah, I hear you. Right now my main focus is: ${objLabel}.`,
+          `Keep quiet when the guards patrol past. You got a plan to get out of ${current_map}?`,
+          `Things feel off today... lights flickered twice already.`
+        ]
+      };
+
+      if (intent === "help_follow") {
+        agent.followingPlayer = !agent.followingPlayer;
+        agent.thought = agent.followingPlayer
+          ? "Sticking with the player—safety in numbers."
+          : "Going back to my own objective.";
+      }
+
+      const pool = responses[intent] || responses.general;
+      const pick = pool[(agent.memory.interactions + tokens.length) % pool.length];
+      return conditionPrefix + (repeatedTopic ? `Like I said—${pick.charAt(0).toLowerCase() + pick.slice(1)}` : pick);
+    }
+
+    if (role === "guard" || role === "MTF" || role === "epsilon11") {
+      const guardReplies = {
+        greeting: `Step back behind the line. State your business in ${current_map}.`,
+        escape_exit: `Unauthorized personnel are prohibited from leaving ${current_map}. Remain in your designated zone.`,
+        keycard_items: `Contraband and keycards are strictly controlled. Keep your hands visible.`,
+        scp_danger: `Security teams are already responding to containment alerts. Follow evacuation orders.`,
+        status_thoughts: `On duty: ${objLabel}. Move along.`,
+        help_follow: `I cannot abandon my post in ${current_map}.`,
+        general: `Keep moving, citizen. Nothing to see here.`
+      };
+      return conditionPrefix + (guardReplies[intent] || guardReplies.general);
+    }
+
+    if (role === "scientist") {
+      const sciReplies = {
+        greeting: `Ah, hello. Please don't touch any of the containment terminals.`,
+        escape_exit: `Access to Sector 1 requires Level 2 clearance—and right now protocols are tightened.`,
+        keycard_items: `I have my Level 2 keycard for research duties, not for handing out!`,
+        scp_danger: `If a breach occurs, proceed immediately to the nearest evacuation shelter.`,
+        status_thoughts: `I'm currently occupied trying to ${objLabel}.`,
+        help_follow: `Stay close if things go wrong—I have medical supplies.`,
+        general: `Fascinating... yet deeply concerning. Let me finish my notes.`
+      };
+      return conditionPrefix + (sciReplies[intent] || sciReplies.general);
+    }
+
+    return conditionPrefix + `I'm currently focused on trying to ${objLabel}.`;
+  }
+};
+
+// Create floating 3D Thought & Speech Sprite above an NPC's head
+function createNPCOverheadTag(name, roleLabel) {
+  const tagCanvas = document.createElement("canvas");
+  tagCanvas.width = 512;
+  tagCanvas.height = 160;
+  const ctx = tagCanvas.getContext("2d");
+
+  const texture = new THREE.CanvasTexture(tagCanvas);
+  texture.minFilter = THREE.LinearFilter;
+  const spriteMat = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(spriteMat);
+  sprite.scale.set(2.1, 0.65, 1);
+  sprite.position.set(0, 2.15, 0);
+
+  function redraw(thoughtText, speechText, effectsList) {
+    ctx.clearRect(0, 0, tagCanvas.width, tagCanvas.height);
+
+    // Background pill
+    ctx.fillStyle = speechText ? "rgba(25, 35, 52, 0.88)" : "rgba(15, 15, 20, 0.72)";
+    ctx.beginPath();
+    ctx.roundRect(16, 12, 480, 136, 16);
+    ctx.fill();
+
+    ctx.strokeStyle = speechText ? "#4da6ff" : "#ff7b29";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Name + Role + Active Effect Badge
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 24px monospace";
+    const effectStr = effectsList && effectsList.length > 0 ? ` [${effectsList.map((e) => e.name).join(",")}]` : "";
+    ctx.fillText(`${name} (${roleLabel})${effectStr}`.slice(0, 36), 32, 46);
+
+    // Speech bubble (priority) or internal thought bubble
+    if (speechText) {
+      ctx.fillStyle = "#8cd3ff";
+      ctx.font = "bold 21px sans-serif";
+      ctx.fillText(`"${speechText.slice(0, 42)}"`, 32, 84);
+      if (speechText.length > 42) {
+        ctx.fillText(`${speechText.slice(42, 84)}`, 32, 112);
+      }
+    } else if (thoughtText) {
+      ctx.fillStyle = "#d4d4dc";
+      ctx.font = "italic 20px sans-serif";
+      ctx.fillText(`💭 ${thoughtText.slice(0, 42)}`, 32, 86);
+      if (thoughtText.length > 42) {
+        ctx.fillText(`${thoughtText.slice(42, 84)}`, 32, 114);
+      }
+    }
+
+    texture.needsUpdate = true;
+  }
+
+  redraw("Initializing...", "", []);
+  return { sprite, redraw };
+}
+
+// Global Function for Map Scripts to Spawn Smart NPCs at Exact (X, Y, Z) Coordinates!
+// Usage in maps/CDCZ.js:
+//   spawnNPC("classD", -3, 0, -4, { name: "D-9341", hair: "spiky", objective: "inspect_door" });
+//   spawnNPC("guard", 0, 0, -12, { yaw: Math.PI });
+function spawnNPC(roleKey = "classD", x = 0, y = 0, z = 0, options = {}) {
+  const cfg = ROLE_CONFIG[roleKey] || ROLE_CONFIG.classD;
+  const hairStyles = ["short", "spiky", "long", "bald"];
+  const chosenHair = options.hair || hairStyles[Math.floor(Math.random() * hairStyles.length)];
+
+  const npcRig = createCharacterRig(roleKey, false, chosenHair, mapContainer);
+  npcRig.root.position.set(Number(x) || 0, Number(y) || 0, Number(z) || 0);
+  if (typeof options.yaw === "number") {
+    npcRig.root.rotation.y = options.yaw;
+  }
+
+  const defaultName =
+    roleKey === "classD"
+      ? CLASS_D_NAMES[window.activeNPCAgents.length % CLASS_D_NAMES.length]
+      : (STAFF_NAMES[roleKey] && STAFF_NAMES[roleKey][window.activeNPCAgents.length % STAFF_NAMES[roleKey].length]) ||
+        `${cfg.label} #${window.activeNPCAgents.length + 1}`;
+
+  const npcName = options.name || defaultName;
+  const overhead = createNPCOverheadTag(npcName, roleKey.toUpperCase());
+  npcRig.root.add(overhead.sprite);
+
+  const templates = VILLAGER_OBJECTIVE_TEMPLATES[roleKey] || VILLAGER_OBJECTIVE_TEMPLATES.default;
+  const initialObj =
+    (options.objective && templates.find((t) => t.id === options.objective)) ||
+    templates[Math.floor(Math.random() * templates.length)];
+
+  const agent = {
+    id: `npc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: npcName,
+    role: roleKey,
+    rig: npcRig,
+    x: Number(x) || 0,
+    y: Number(y) || 0,
+    z: Number(z) || 0,
+    yaw: typeof options.yaw === "number" ? options.yaw : 0,
+    homeX: Number(x) || 0,
+    homeZ: Number(z) || 0,
+    health: options.health || 100,
+    stamina: 100,
+    speed: roleKey === "classD" ? 2.4 : 2.8,
+    effects: [], // Active status effects (e.g. Wet_Eyes, Scp008, bleeding_out, drunk)
+    inventory: [...(cfg.loadout || []).filter(Boolean)],
+    currentObjective: { ...initialObj },
+    objectiveTimer: 4 + Math.random() * 6,
+    path: [],
+    thought: initialObj.thought,
+    speech: "",
+    speechTimer: 0,
+    followingPlayer: false,
+    memory: {
+      interactions: 0,
+      lastIntent: null,
+      chatHistory: []
+    },
+    overhead: overhead,
+    applyEffect(effectName, customDuration = null) {
+      const def = EFFECT_DEFINITIONS[effectName];
+      if (!def) return;
+      const existing = this.effects.find((e) => e.name === effectName);
+      if (existing) {
+        existing.remaining = customDuration || def.time;
+      } else {
+        this.effects.push({
+          name: effectName,
+          remaining: customDuration || def.time,
+          stage: 1,
+          maxStages: def.stages,
+          type: def.type
+        });
+      }
+      this.thought = `Affected by ${effectName}!`;
+      this.overhead.redraw(this.thought, this.speech, this.effects);
+    }
+  };
+
+  if (Array.isArray(options.effects)) {
+    options.effects.forEach((eff) => agent.applyEffect(eff));
+  }
+
+  overhead.redraw(agent.thought, "", agent.effects);
+  window.activeNPCAgents.push(agent);
+  return agent;
+}
+
+// --- Smart NPC AI Loop (Villager Objectives + A* Pathfinding + Effects + Thoughts) ---
+function chooseNextNPCObjective(agent) {
+  const templates = VILLAGER_OBJECTIVE_TEMPLATES[agent.role] || VILLAGER_OBJECTIVE_TEMPLATES.default;
+  const nextObj = templates[Math.floor(Math.random() * templates.length)];
+  agent.currentObjective = { ...nextObj };
+  agent.thought = nextObj.thought;
+  agent.objectiveTimer = 6 + Math.random() * 8;
+
+  // Pick a target coordinate from map waypoints matching the objective tag, or wander locally around home
+  const matchingWaypoints = window.mapWaypoints.filter((wp) => wp.tag === nextObj.tag || wp.tag === "general");
+  let targetX, targetZ;
+
+  if (matchingWaypoints.length > 0) {
+    const wp = matchingWaypoints[Math.floor(Math.random() * matchingWaypoints.length)];
+    targetX = wp.x + (Math.random() - 0.5) * 1.4;
+    targetZ = wp.z + (Math.random() - 0.5) * 1.4;
+  } else {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 1.5 + Math.random() * 4.5;
+    targetX = agent.homeX + Math.cos(angle) * radius;
+    targetZ = agent.homeZ + Math.sin(angle) * radius;
+  }
+
+  agent.path = findAStarPath(agent.x, agent.z, targetX, targetZ);
+  agent.overhead.redraw(agent.thought, agent.speech, agent.effects);
+}
+
+function updateNPCAgents(delta) {
+  if (!gameStarted || window.activeNPCAgents.length === 0) return;
+
+  for (let i = 0; i < window.activeNPCAgents.length; i++) {
+    const agent = window.activeNPCAgents[i];
+
+    // 1. Update Status Effects on NPC
+    let speedMultiplier = 1.0;
+    for (let e = agent.effects.length - 1; e >= 0; e--) {
+      const eff = agent.effects[e];
+      eff.remaining -= delta;
+      if (eff.name === "bleeding_out" || eff.name === "Scp008") {
+        agent.health = Math.max(0, agent.health - 1.5 * delta);
+        speedMultiplier = 0.65;
+      } else if (eff.name === "drunk") {
+        speedMultiplier = 0.75;
+      } else if (eff.name === "scp-207") {
+        speedMultiplier = 1.45;
+      }
+      if (eff.remaining <= 0) {
+        agent.effects.splice(e, 1);
+        agent.overhead.redraw(agent.thought, agent.speech, agent.effects);
+      }
+    }
+
+    // 2. Speech Bubble Countdown
+    if (agent.speechTimer > 0) {
+      agent.speechTimer -= delta;
+      if (agent.speechTimer <= 0) {
+        agent.speech = "";
+        agent.overhead.redraw(agent.thought, "", agent.effects);
+      }
+    }
+
+    // 3. Follow Player OR Execute Internal Villager Objective
+    if (agent.followingPlayer) {
+      const distToPlayer = Math.hypot(Player_X - agent.x, Player_Z - agent.z);
+      if (distToPlayer > 2.4 && agent.path.length === 0) {
+        agent.path = findAStarPath(agent.x, agent.z, Player_X, Player_Z);
+      }
+    } else {
+      agent.objectiveTimer -= delta;
+      if (agent.objectiveTimer <= 0 && agent.path.length === 0) {
+        chooseNextNPCObjective(agent);
+      }
+    }
+
+    // 4. Follow A* Path Waypoints Smoothly
+    let isMoving = false;
+    if (agent.path && agent.path.length > 0) {
+      const nextNode = agent.path[0];
+      const dx = nextNode.x - agent.x;
+      const dz = nextNode.z - agent.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < 0.25) {
+        agent.path.shift();
+      } else {
+        const moveStep = agent.speed * speedMultiplier * delta;
+        const stepX = (dx / dist) * Math.min(moveStep, dist);
+        const stepZ = (dz / dist) * Math.min(moveStep, dist);
+
+        if (!isPointBlocked(agent.x + stepX, agent.z + stepZ, 0.28, agent.y)) {
+          agent.x += stepX;
+          agent.z += stepZ;
+          agent.yaw = Math.atan2(dx, dz);
+          isMoving = true;
+        } else {
+          // Re-route if dynamic obstacle (like a closed door) blocks path
+          agent.path = [];
+          agent.thought = "Path blocked... rethinking route.";
+          agent.overhead.redraw(agent.thought, agent.speech, agent.effects);
+        }
+      }
+    }
+
+    // 5. Update Rig Position, Rotation & Procedural Walking Animation
+    agent.rig.root.position.set(agent.x, agent.y, agent.z);
+    agent.rig.root.rotation.y = agent.yaw;
+
+    const walkCycle = performance.now() * 0.008 + i;
+    const swing = isMoving ? Math.sin(walkCycle) * 0.5 : 0;
+    agent.rig.leftLeg[0].rotation.x = swing;
+    agent.rig.rightLeg[0].rotation.x = -swing;
+    agent.rig.leftArm[0].rotation.x = -swing * 0.6;
+    agent.rig.rightArm[0].rotation.x = swing * 0.6;
+  }
+}
+
+// --- Interactive NPC Chat UI (Press T near an NPC or click Send) ---
+let activeChatNPC = null;
+
+function getNearestNPC(maxDist = 4.5) {
+  let nearest = null;
+  let bestDist = maxDist;
+  for (let i = 0; i < window.activeNPCAgents.length; i++) {
+    const agent = window.activeNPCAgents[i];
+    const d = Math.hypot(Player_X - agent.x, Player_Z - agent.z);
+    if (d < bestDist) {
+      bestDist = d;
+      nearest = agent;
+    }
+  }
+  return nearest;
+}
+
+function createNPCChatUI() {
+  const chatBox = document.createElement("div");
+  chatBox.id = "npc-chat-container";
+  Object.assign(chatBox.style, {
+    position: "fixed",
+    bottom: "20px",
+    left: "20px",
+    width: "360px",
+    maxWidth: "90vw",
+    backgroundColor: "rgba(16, 18, 24, 0.92)",
+    border: "1px solid #3c4252",
+    borderRadius: "8px",
+    padding: "12px",
+    color: "#f0f0f5",
+    fontFamily: "monospace, sans-serif",
+    zIndex: "9000",
+    display: "none",
+    flexDirection: "column",
+    gap: "8px",
+    boxShadow: "0 8px 24px rgba(0,0,0,0.75)"
+  });
+
+  const chatHeader = document.createElement("div");
+  chatHeader.id = "npc-chat-header";
+  chatHeader.style.fontWeight = "bold";
+  chatHeader.style.fontSize = "13px";
+  chatHeader.style.color = "#ff7b29";
+  chatHeader.textContent = "COMMS // Press [T] near an NPC to talk";
+
+  const chatMeta = document.createElement("div");
+  chatMeta.id = "npc-chat-meta";
+  chatMeta.style.fontSize = "11px";
+  chatMeta.style.color = "#9aa4b8";
+
+  const chatLog = document.createElement("div");
+  chatLog.id = "npc-chat-log";
+  Object.assign(chatLog.style, {
+    maxHeight: "150px",
+    overflowY: "auto",
+    fontSize: "12px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    padding: "6px",
+    backgroundColor: "rgba(10, 11, 15, 0.7)",
+    borderRadius: "4px"
+  });
+
+  const inputRow = document.createElement("div");
+  inputRow.style.display = "flex";
+  inputRow.style.gap = "6px";
+
+  const chatInput = document.createElement("input");
+  chatInput.id = "npc-chat-input";
+  chatInput.type = "text";
+  chatInput.placeholder = "Ask about exit, keycards, SCPs, or objective...";
+  Object.assign(chatInput.style, {
+    flex: "1",
+    padding: "6px 8px",
+    borderRadius: "4px",
+    border: "1px solid #4a5264",
+    backgroundColor: "#1d2029",
+    color: "#ffffff",
+    fontFamily: "inherit",
+    fontSize: "12px"
+  });
+
+  const sendBtn = document.createElement("button");
+  sendBtn.textContent = "SEND";
+  Object.assign(sendBtn.style, {
+    padding: "6px 10px",
+    borderRadius: "4px",
+    border: "none",
+    backgroundColor: "#e66c1c",
+    color: "#ffffff",
+    fontWeight: "bold",
+    cursor: "pointer",
+    fontFamily: "inherit"
+  });
+
+  function submitChatMessage() {
+    const text = chatInput.value.trim();
+    if (!text) return;
+    chatInput.value = "";
+
+    const target = activeChatNPC || getNearestNPC(5.5);
+    if (!target) {
+      appendChatLine("SYSTEM", "No one is close enough to hear you.", "#888");
+      return;
+    }
+
+    appendChatLine("YOU", text, "#8cd3ff");
+    const reply = NPC_SLM_ENGINE.generateReply(target, text);
+    target.speech = reply;
+    target.speechTimer = 6.0;
+    target.yaw = Math.atan2(Player_X - target.x, Player_Z - target.z);
+    target.overhead.redraw(target.thought, target.speech, target.effects);
+
+    appendChatLine(target.name, reply, "#ffb366");
+    updateChatMeta(target);
+  }
+
+  sendBtn.onclick = submitChatMessage;
+  chatInput.addEventListener("keydown", (e) => {
+    e.stopPropagation(); // Prevent WASD/hotkey triggers while typing
+    if (e.key === "Enter") {
+      submitChatMessage();
+    } else if (e.key === "Escape") {
+      closeNPCChat();
+    }
+  });
+
+  inputRow.appendChild(chatInput);
+  inputRow.appendChild(sendBtn);
+  chatBox.appendChild(chatHeader);
+  chatBox.appendChild(chatMeta);
+  chatBox.appendChild(chatLog);
+  chatBox.appendChild(inputRow);
+  document.body.appendChild(chatBox);
+}
+
+function appendChatLine(sender, msg, color = "#fff") {
+  const log = document.getElementById("npc-chat-log");
+  if (!log) return;
+  const line = document.createElement("div");
+  line.innerHTML = `<strong style="color:${color}">${sender}:</strong> ${msg}`;
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+}
+
+function updateChatMeta(agent) {
+  const meta = document.getElementById("npc-chat-meta");
+  if (!meta || !agent) return;
+  const effStr = agent.effects.length > 0 ? agent.effects.map((e) => e.name).join(", ") : "None";
+  meta.textContent = `Objective: ${agent.currentObjective.label} | Effects: ${effStr}`;
+}
+
+function openNPCChat(agent) {
+  const box = document.getElementById("npc-chat-container");
+  const header = document.getElementById("npc-chat-header");
+  const input = document.getElementById("npc-chat-input");
+  if (!box || !input) return;
+
+  activeChatNPC = agent;
+  isChatOpen = true;
+  box.style.display = "flex";
+  header.textContent = `TALKING TO: ${agent.name} (${agent.role.toUpperCase()}) [ESC to close]`;
+  updateChatMeta(agent);
+
+  if (document.pointerLockElement) {
+    document.exitPointerLock();
+  }
+  input.focus();
+}
+
+function closeNPCChat() {
+  const box = document.getElementById("npc-chat-container");
+  if (box) box.style.display = "none";
+  isChatOpen = false;
+  activeChatNPC = null;
+  if (gameStarted && controls === "PC" && canvas.requestPointerLock) {
+    canvas.requestPointerLock();
+  }
 }
 
 // --- Character Selector UI (Saved in localStorage) ---
@@ -1443,7 +2187,7 @@ function selectRoleAndStart(roleKey) {
     scene.remove(playerRig.root);
   }
 
-  playerRig = createCharacterRig(Player, true, selectedHairStyle);
+  playerRig = createCharacterRig(Player, true, selectedHairStyle, scene);
   equipHotbarSlot(0);
 
   const overlay = document.getElementById("char-selector-overlay");
@@ -1489,10 +2233,12 @@ dirLight.position.set(10, 20, 10);
 dirLight.castShadow = true;
 scene.add(dirLight);
 
-// --- Input Controls (WASD, Jump, Crouch, Interact, Hotbar 1-7, Mouse Look) ---
+// --- Input Controls (WASD, Jump, Crouch, Interact, Chat T, Hotbar 1-7, Mouse Look) ---
 const keysPressed = {};
 
 window.addEventListener("keydown", (e) => {
+  if (isChatOpen) return;
+
   const key = e.key.toLowerCase();
   keysPressed[key] = true;
 
@@ -1512,6 +2258,21 @@ window.addEventListener("keydown", (e) => {
 
   if (!gameStarted) return;
 
+  // Press T to open NLP + SLM Chat with nearest NPC
+  if (key === "t") {
+    e.preventDefault();
+    const nearby = getNearestNPC(5.0);
+    if (nearby) {
+      openNPCChat(nearby);
+    } else {
+      const box = document.getElementById("npc-chat-container");
+      if (box) {
+        box.style.display = box.style.display === "none" ? "flex" : "none";
+      }
+    }
+    return;
+  }
+
   // Hotbar slots 1-7
   if (key >= "1" && key <= "7") {
     equipHotbarSlot(parseInt(key, 10) - 1);
@@ -1529,16 +2290,26 @@ window.addEventListener("keydown", (e) => {
     resolveVerticalCollisions();
   }
 
-  // E to Interact (triggers custom onInteract callbacks registered by map scripts + grants XP)
+  // E to Interact (doors/buttons or talk to NPC right in front of you)
   if (key === "e") {
+    let interacted = false;
     window.mapInteractables.forEach((obj) => {
       const dist = Math.hypot(Player_X - obj.position.x, Player_Z - obj.position.z);
       if (dist <= 3.0 && typeof obj.userData?.onInteract === "function") {
         obj.userData.onInteract(obj);
+        interacted = true;
       }
     });
+
+    if (!interacted) {
+      const nearby = getNearestNPC(3.0);
+      if (nearby) {
+        openNPCChat(nearby);
+        return;
+      }
+    }
+
     addXP(25);
-    console.log("Interact triggered! XP +25 -> Level:", playerLevel, "XP:", playerXP);
   }
 });
 
@@ -1548,13 +2319,13 @@ window.addEventListener("keyup", (e) => {
 
 // Pointer Lock & First-Person Mouse Look
 canvas.addEventListener("click", () => {
-  if (gameStarted && controls === "PC" && document.pointerLockElement !== canvas) {
+  if (gameStarted && !isChatOpen && controls === "PC" && document.pointerLockElement !== canvas) {
     canvas.requestPointerLock();
   }
 });
 
 window.addEventListener("mousemove", (e) => {
-  if (gameStarted && document.pointerLockElement === canvas) {
+  if (gameStarted && !isChatOpen && document.pointerLockElement === canvas) {
     const sensitivity = 0.0022;
     Y_Dir -= e.movementX * sensitivity;
     X_Dir -= e.movementY * sensitivity;
@@ -1564,18 +2335,16 @@ window.addEventListener("mousemove", (e) => {
 
 // --- First-Person Player Movement, Collision & Rig Animation Update ---
 function updatePlayerAndRig(delta) {
-  if (!gameStarted) return;
+  if (!gameStarted || isChatOpen) return;
 
   const baseSpeed = isCrouching ? 2.2 : 4.8;
   const turnSpeed = 2.0;
 
-  // Arrow key look fallback
   if (keysPressed["arrowleft"]) Y_Dir += turnSpeed * delta;
   if (keysPressed["arrowright"]) Y_Dir -= turnSpeed * delta;
   if (keysPressed["arrowup"]) X_Dir = Math.min(Math.PI / 2 - 0.08, X_Dir + turnSpeed * delta);
   if (keysPressed["arrowdown"]) X_Dir = Math.max(-Math.PI / 2 + 0.08, X_Dir - turnSpeed * delta);
 
-  // Forward & Right movement vectors based on Y_Dir (Yaw)
   const forwardX = -Math.sin(Y_Dir);
   const forwardZ = -Math.cos(Y_Dir);
   const rightX = Math.cos(Y_Dir);
@@ -1597,27 +2366,22 @@ function updatePlayerAndRig(delta) {
     resolveHorizontalCollisions();
   }
 
-  // Gravity & Vertical Collision
   velocity_Y -= 14.0 * delta;
   Player_Y += velocity_Y * delta;
   resolveVerticalCollisions();
 
-  // Update Player Rig Transform & Procedural First-Person Arm/Leg Animation
   if (playerRig) {
     playerRig.root.position.set(Player_X, Player_Y, Player_Z);
     playerRig.root.rotation.y = Y_Dir + Math.PI;
 
-    // Crouch posture
     playerRig.torso[0].position.y = isCrouching ? 0.68 : 0.92;
     playerRig.torso[1].rotation.x = isCrouching ? 0.25 : 0;
 
-    // Swing legs when walking
     const walkCycle = performance.now() * 0.008;
     const swing = isMoving ? Math.sin(walkCycle) * 0.55 : 0;
     playerRig.leftLeg[0].rotation.x = swing;
     playerRig.rightLeg[0].rotation.x = -swing;
 
-    // First-person viewmodel arm pose
     const bob = isMoving ? Math.sin(walkCycle * 2) * 0.04 : 0;
     playerRig.rightArm[0].rotation.x = 0.65 + bob;
     playerRig.rightArm[1].rotation.x = 0.55;
@@ -1625,7 +2389,6 @@ function updatePlayerAndRig(delta) {
     playerRig.leftArm[1].rotation.x = 0.35;
   }
 
-  // True First-Person Eye-Level Camera
   const eyeHeight = (isCrouching ? 1.28 : 1.68) + Player_Y;
   const forwardEyeOffset = 0.16;
   camera.position.set(
@@ -1693,6 +2456,7 @@ function GameLoop() {
 
   updateBlinkTimer(deltaMs);
   updatePlayerAndRig(deltaSec);
+  updateNPCAgents(deltaSec);
 
   renderer.render(scene, camera);
   requestAnimationFrame(GameLoop);
@@ -1763,25 +2527,22 @@ function LoadCurrentMap(priority = 5, customSpawn = null) {
       const mapInitFn = findSectorInitFunction(current_map);
 
       if (typeof mapInitFn === "function") {
-        // Call the map script's builder function (passing mapContainer, scene, and registerCollider)
-        mapInitFn(mapContainer, scene, registerCollider);
+        // Passes (mapContainer, scene, registerCollider, spawnNPC, registerWaypoint) to your map script
+        mapInitFn(mapContainer, scene, registerCollider, spawnNPC, registerWaypoint);
       } else {
         console.warn(
-          `No map builder function found for "${current_map}". Define init_${current_map}(container, scene, registerCollider) in maps/${current_map}.js.`
+          `No map builder function found for "${current_map}". Define init_${current_map}(container, scene, registerCollider, spawnNPC, registerWaypoint) in maps/${current_map}.js.`
         );
       }
 
-      // Place player at requested (X, Y, Z) coordinates or sector default spawn
       const fallbackSpawn = (MAP_REGISTRY[current_map] && MAP_REGISTRY[current_map].defaultSpawn) || { x: 0, y: 0, z: 0 };
       const spawn = customSpawn || fallbackSpawn;
       setPlayerPosition(spawn.x, spawn.y, spawn.z, spawn.yaw);
 
-      // Toggle expanded surface survival mode when outside
       expanded_pack = current_map === "outside" || current_map === "outside_earth";
 
-      // Trigger NPC-s.js spawner for this sector if defined
       if (typeof initNPCs === "function") {
-        initNPCs(mapContainer, NPCs, current_map);
+        initNPCs(mapContainer, NPCs, current_map, spawnNPC);
       }
     };
 
@@ -1804,9 +2565,6 @@ function LoadCurrentMap(priority = 5, customSpawn = null) {
 }
 
 // Global Map-Switching API callable from any map/*.js, elevator.js, or trigger
-// Supports both:
-//   SwitchSector("Sector1", 10, 0, -5)
-//   SwitchSector("Sector1", { x: 10, y: 0, z: -5, yaw: Math.PI })
 function SwitchSector(targetMapName, xOrCoords, y, z, yaw) {
   if (!targetMapName) return;
 
@@ -1835,13 +2593,15 @@ function SwitchSector(targetMapName, xOrCoords, y, z, yaw) {
   LoadCurrentMap(5, spawnCoords);
 }
 
-// Expose global aliases on window so any map script can call them directly
+// Expose global functions on window for all map/*.js scripts
 window.SwitchSector = SwitchSector;
 window.switchMap = SwitchSector;
 window.SwitchMap = SwitchSector;
 window.LoadCurrentMap = LoadCurrentMap;
 window.setPlayerPosition = setPlayerPosition;
 window.registerCollider = registerCollider;
+window.registerWaypoint = registerWaypoint;
+window.spawnNPC = spawnNPC;
 
 // --- Engine Initialization ---
 function init() {
@@ -1888,8 +2648,8 @@ function init() {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  // Open the Character Selector Screen on startup (press M anytime to reopen)
   createCharacterSelectorUI();
+  createNPCChatUI();
   GameLoop();
 }
 
