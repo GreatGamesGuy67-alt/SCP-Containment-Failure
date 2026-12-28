@@ -1,0 +1,49 @@
+/* Global reset to eliminate browser default margins and prevent scrollbars */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* Full viewport sizing for the document root and body */
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #000000;
+  font-family: sans-serif;
+}
+
+/* Hidden SEO metadata and developer notes */
+.SEO,
+.game-notes {
+  display: none;
+}
+
+/* Main game container */
+#game {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* Three.js WebGL Canvas (matched by ID #ThreeCanvas, not class) */
+#ThreeCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: #00afff;
+  outline: none;
+  touch-action: none; /* Prevents mobile pinch/scroll interference during gameplay */
+}
+
+/* Utility / Debug box */
+.test {
+  height: 30px;
+  width: 30px;
+  background-color: #ff0000;
+}
