@@ -186,7 +186,7 @@ const ROLE_CONFIG = {
     hairColor: 0x2b1b10,
     gear: { collar: true, cuffs: true },
     loadout: ["mop", "glass-shiv", null, null, null, null, null],
-    desc: "Test subject starting in CDCZ. Survive and escape."
+    desc: "Test subject starting in CDCZ cell. Survive and escape."
   },
   civilian: {
     label: "Civilian",
@@ -1732,7 +1732,24 @@ function injectSectorScript(mapName, onLoaded, onError) {
   document.body.appendChild(scriptEl);
 }
 
-function LoadCurrentMap(priority) {
+function setPlayerPosition(x = 0, y = 0, z = 0, yaw = null) {
+  Player_X = Number(x) || 0;
+  Player_Y = Number(y) || 0;
+  Player_Z = Number(z) || 0;
+  if (typeof yaw === "number") {
+    Y_Dir = yaw;
+  }
+  velocity_Y = 0;
+  isGrounded = true;
+  updatePlayerColliderBox();
+
+  if (playerRig && playerRig.root) {
+    playerRig.root.position.set(Player_X, Player_Y, Player_Z);
+    playerRig.root.rotation.y = Y_Dir + Math.PI;
+  }
+}
+
+function LoadCurrentMap(priority = 5, customSpawn = null) {
   if (priority <= 0) {
     console.error(`Map "${current_map}" failed to load after maximum retries.`);
     return;
@@ -1754,14 +1771,10 @@ function LoadCurrentMap(priority) {
         );
       }
 
-      // Reset player position and collider to sector spawn point
-      const spawn = (MAP_REGISTRY[current_map] && MAP_REGISTRY[current_map].defaultSpawn) || { x: 0, y: 0, z: 0 };
-      Player_X = spawn.x;
-      Player_Y = spawn.y;
-      Player_Z = spawn.z;
-      velocity_Y = 0;
-      isGrounded = true;
-      updatePlayerColliderBox();
+      // Place player at requested (X, Y, Z) coordinates or sector default spawn
+      const fallbackSpawn = (MAP_REGISTRY[current_map] && MAP_REGISTRY[current_map].defaultSpawn) || { x: 0, y: 0, z: 0 };
+      const spawn = customSpawn || fallbackSpawn;
+      setPlayerPosition(spawn.x, spawn.y, spawn.z, spawn.yaw);
 
       // Toggle expanded surface survival mode when outside
       expanded_pack = current_map === "outside" || current_map === "outside_earth";
@@ -1780,24 +1793,55 @@ function LoadCurrentMap(priority) {
         runMapSetup,
         (err) => {
           console.warn(`Could not dynamically load ${current_map}.js, retrying...`, err);
-          LoadCurrentMap(priority - 1);
+          LoadCurrentMap(priority - 1, customSpawn);
         }
       );
     }
   } catch (error) {
     console.error("Failed loading map, trying again...", error);
-    LoadCurrentMap(priority - 1);
+    LoadCurrentMap(priority - 1, customSpawn);
   }
 }
 
-// Helper to switch sectors seamlessly from doors/elevators/triggers
-function SwitchSector(targetMapName, spawnCoords) {
+// Global Map-Switching API callable from any map/*.js, elevator.js, or trigger
+// Supports both:
+//   SwitchSector("Sector1", 10, 0, -5)
+//   SwitchSector("Sector1", { x: 10, y: 0, z: -5, yaw: Math.PI })
+function SwitchSector(targetMapName, xOrCoords, y, z, yaw) {
+  if (!targetMapName) return;
+
+  let spawnCoords = null;
+  if (typeof xOrCoords === "object" && xOrCoords !== null) {
+    spawnCoords = {
+      x: Number(xOrCoords.x) || 0,
+      y: Number(xOrCoords.y) || 0,
+      z: Number(xOrCoords.z) || 0,
+      yaw: typeof xOrCoords.yaw === "number" ? xOrCoords.yaw : undefined
+    };
+  } else if (typeof xOrCoords === "number" || typeof y === "number" || typeof z === "number") {
+    spawnCoords = {
+      x: Number(xOrCoords) || 0,
+      y: Number(y) || 0,
+      z: Number(z) || 0,
+      yaw: typeof yaw === "number" ? yaw : undefined
+    };
+  }
+
   current_map = targetMapName;
   if (spawnCoords && MAP_REGISTRY[targetMapName]) {
-    MAP_REGISTRY[targetMapName].defaultSpawn = spawnCoords;
+    MAP_REGISTRY[targetMapName].defaultSpawn = { ...spawnCoords };
   }
-  LoadCurrentMap(5);
+
+  LoadCurrentMap(5, spawnCoords);
 }
+
+// Expose global aliases on window so any map script can call them directly
+window.SwitchSector = SwitchSector;
+window.switchMap = SwitchSector;
+window.SwitchMap = SwitchSector;
+window.LoadCurrentMap = LoadCurrentMap;
+window.setPlayerPosition = setPlayerPosition;
+window.registerCollider = registerCollider;
 
 // --- Engine Initialization ---
 function init() {
