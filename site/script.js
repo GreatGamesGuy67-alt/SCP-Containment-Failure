@@ -5558,6 +5558,68 @@ window.addEventListener("keydown", function (e) {
   }
 
   if (typeof window.registerEngineFrameHook === "function") {
-    window.registerEngineFrameHook(updateAllSCPs);
+      // =========================================================
+  // PERSISTENT CROSS-SECTOR SCP PURSUIT & 096 RAGE STATE
+  // =========================================================
+  window.scp096GlobalEnraged = false;
+  const pendingSCPTransfers = [];
+
+  if (typeof window.SwitchSector === "function") {
+    const origSwitchSector = window.SwitchSector;
+    window.SwitchSector = function (targetMap, x, y, z, yaw) {
+      if (Array.isArray(activeNPCs)) {
+        for (let i = 0; i < activeNPCs.length; i++) {
+          const npc = activeNPCs[i];
+          if (!npc || !npc.isSCP || npc.isDead) continue;
+
+          // Only transfer SCPs that are actively hunting (096 must be triggered/enraged)
+          if (npc.scpType === "scp096" && npc.rageState === "docile") continue;
+
+          const dist = Math.hypot(Player_X - npc.group.position.x, Player_Z - npc.group.position.z);
+          if (dist > 38.0) continue;
+
+          const speed = npc.scpType === "scp096" ? 11.5 : npc.scpType === "scp173" ? 13.5 : 4.5;
+          pendingSCPTransfers.push({
+            scpType: npc.scpType,
+            name: npc.id,
+            health: npc.health,
+            maxHealth: npc.maxHealth,
+            rageState: npc.rageState || "enraged",
+            eta: Math.max(2.0, dist / speed + 2.0)
+          });
+        }
+      }
+      return origSwitchSector.apply(this, arguments);
+    };
+    window.switchMap = window.SwitchSector;
+    window.SwitchMap = window.SwitchSector;
+  }
+
+  // Inside updateAllSCPs(dt), count down pendingSCPTransfers and spawn them enraged:
+  function updatePendingSCPTransfers(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    for (let i = pendingSCPTransfers.length - 1; i >= 0; i--) {
+      const p = pendingSCPTransfers[i];
+      p.eta -= dt;
+      if (p.eta <= 0) {
+        pendingSCPTransfers.splice(i, 1);
+        const spawned = window.spawnNPC(p.scpType, Player_X, 0.05, Player_Z, {
+          name: p.name,
+          health: p.health
+        });
+        if (spawned) {
+          spawned.maxHealth = p.maxHealth;
+          if (p.scpType === "scp096") {
+            spawned.rageState = p.rageState === "docile" ? "enraged" : p.rageState;
+            if (spawned.rig && spawned.rig.jaw) spawned.rig.jaw.visible = true;
+          }
+          if (typeof window.showStatusToast === "function") {
+            window.showStatusToast(`⚠️ ${p.name} breached through the blast door behind you!`, "#ef4444");
+          }
+        }
+      }
+    }
+  }
+window.registerEngineFrameHook(updateAllSCPs);
   }
 })();
