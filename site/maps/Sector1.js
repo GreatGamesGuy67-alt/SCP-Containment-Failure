@@ -125,6 +125,8 @@
     }),
     carpet: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9, metalness: 0.05 }),
     auditoriumCarpet: new THREE.MeshStandardMaterial({ color: 0x450a0a, roughness: 0.92, metalness: 0.05 }),
+    auditoriumVelvet: new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.85, metalness: 0.06 }),
+    auditoriumVelvetTrim: new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.78, metalness: 0.1 }),
     wallLower: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.68, metalness: 0.22 }),
     wallUpper: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.62, metalness: 0.14 }),
     baseboardMetal: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.24, metalness: 0.88 }),
@@ -189,6 +191,194 @@
       window.registerCollider(mesh);
     }
     return mesh;
+  }
+
+  // =========================================================
+  // ULTRA HIGH-POLY FURNITURE BUILDERS (AUDITORIUM, LAB, CAFE)
+  // =========================================================
+
+  function buildHighPolyAuditoriumSeat(parent, x, yBase, z, rotY) {
+    const seatGroup = new THREE.Group();
+    seatGroup.position.set(x, yBase, z);
+    seatGroup.rotation.y = rotY;
+
+    // Cast-aluminum central floor stanchion with beveled base flange
+    const baseFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.035, 24), MAT.darkTrim);
+    baseFlange.position.set(0, 0.0175, 0);
+    baseFlange.castShadow = true;
+    baseFlange.receiveShadow = true;
+    seatGroup.add(baseFlange);
+
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.10), MAT.baseboardMetal);
+    post.position.set(0, 0.22, -0.04);
+    post.castShadow = true;
+    seatGroup.add(post);
+
+    // Under-seat pivot bracket & perforated acoustic pan
+    const seatPan = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.04, 0.46), MAT.darkTrim);
+    seatPan.position.set(0, 0.42, 0.04);
+    seatPan.castShadow = true;
+    seatGroup.add(seatPan);
+
+    // Sculpted plush velvet seat cushion with rounded front waterfall bolster
+    const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.09, 0.42), MAT.auditoriumVelvet);
+    seatCushion.position.set(0, 0.475, 0.03);
+    seatCushion.castShadow = true;
+    seatCushion.receiveShadow = true;
+    seatGroup.add(seatCushion);
+
+    const frontBolster = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.50, 24), MAT.auditoriumVelvet);
+    frontBolster.rotation.z = Math.PI / 2;
+    frontBolster.position.set(0, 0.475, 0.235);
+    frontBolster.castShadow = true;
+    seatGroup.add(frontBolster);
+
+    // Contoured lumbar backrest shell + dual-bolster padded cushion + stitched headrest
+    const backShell = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.38, 0.38, 0.64, 24, 1, false, Math.PI * 0.74, Math.PI * 0.52),
+      MAT.darkTrim
+    );
+    backShell.position.set(0, 0.78, 0.16);
+    backShell.rotation.x = -0.14;
+    backShell.castShadow = true;
+    seatGroup.add(backShell);
+
+    const backPad = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.362, 0.362, 0.58, 24, 1, false, Math.PI * 0.76, Math.PI * 0.48),
+      MAT.auditoriumVelvet
+    );
+    backPad.position.set(0, 0.78, 0.168);
+    backPad.rotation.x = -0.14;
+    backPad.castShadow = true;
+    backPad.receiveShadow = true;
+    seatGroup.add(backPad);
+
+    // Rounded top headrest pillow
+    const headrest = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.44, 20), MAT.auditoriumVelvetTrim);
+    headrest.rotation.z = Math.PI / 2;
+    headrest.position.set(0, 1.09, -0.21);
+    headrest.castShadow = true;
+    seatGroup.add(headrest);
+
+    // Side lumbar bolsters
+    [-0.22, 0.22].forEach((bx) => {
+      const sideBolster = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.54, 16), MAT.auditoriumVelvetTrim);
+      sideBolster.position.set(bx, 0.78, -0.14);
+      sideBolster.rotation.x = -0.14;
+      sideBolster.castShadow = true;
+      seatGroup.add(sideBolster);
+    });
+
+    // Dual curved wooden armrests with chrome uprights & integrated front cupholder
+    [-0.29, 0.29].forEach((ax, idx) => {
+      const armSupport = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.24, 0.06), MAT.chrome);
+      armSupport.position.set(ax, 0.54, -0.02);
+      armSupport.castShadow = true;
+      seatGroup.add(armSupport);
+
+      const armRest = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.036, 0.42), MAT.woodDesk);
+      armRest.position.set(ax, 0.67, 0.06);
+      armRest.castShadow = true;
+      seatGroup.add(armRest);
+
+      if (idx === 1) {
+        const cupHolder = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.06, 18), MAT.darkTrim);
+        cupHolder.position.set(ax, 0.66, 0.28);
+        seatGroup.add(cupHolder);
+      }
+    });
+
+    parent.add(seatGroup);
+  }
+
+  function buildHighPolyCafeChair(parent, x, z, rotY) {
+    const chair = new THREE.Group();
+    chair.position.set(x, 0, z);
+    chair.rotation.y = rotY;
+
+    // 4 splayed tubular chrome legs + rubber floor glides
+    [
+      [-0.21, -0.21, 0.06, 0.06],
+      [0.21, -0.21, -0.06, 0.06],
+      [-0.21, 0.21, 0.06, -0.06],
+      [0.21, 0.21, -0.06, -0.06]
+    ].forEach(([lx, lz, rx, rz]) => {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.014, 0.46, 16), MAT.chrome);
+      leg.position.set(lx, 0.23, lz);
+      leg.rotation.set(rz, 0, rx);
+      leg.castShadow = true;
+      chair.add(leg);
+
+      const glide = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.018, 16), MAT.darkTrim);
+      glide.position.set(lx * 1.06, 0.009, lz * 1.06);
+      chair.add(glide);
+    });
+
+    // Contoured seat pan & cushioned waterfall pad
+    const seatBase = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.03, 0.44), MAT.darkSteel);
+    seatBase.position.set(0, 0.445, 0);
+    seatBase.castShadow = true;
+    chair.add(seatBase);
+
+    const seatPad = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.045, 0.40), MAT.orangeSeat);
+    seatPad.position.set(0, 0.475, -0.01);
+    seatPad.castShadow = true;
+    chair.add(seatPad);
+
+    const frontBolster = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.44, 20), MAT.orangeSeat);
+    frontBolster.rotation.z = Math.PI / 2;
+    frontBolster.position.set(0, 0.472, 0.19);
+    chair.add(frontBolster);
+
+    // Dual backrest uprights + curved backrest shell & cushion
+    [-0.17, 0.17].forEach((bx) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.46, 16), MAT.chrome);
+      post.position.set(bx, 0.67, -0.21);
+      post.rotation.x = -0.14;
+      post.castShadow = true;
+      chair.add(post);
+    });
+
+    const backPad = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.268, 0.268, 0.22, 24, 1, false, Math.PI * 0.74, Math.PI * 0.52),
+      MAT.orangeSeat
+    );
+    backPad.position.set(0, 0.78, 0.045);
+    backPad.castShadow = true;
+    chair.add(backPad);
+
+    parent.add(chair);
+  }
+
+  function buildHighPolyLabStool(parent, x, z) {
+    const stool = new THREE.Group();
+    stool.position.set(x, 0, z);
+
+    // 5-star chrome caster base
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2;
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.028, 0.28), MAT.chrome);
+      spoke.position.set(Math.sin(ang) * 0.14, 0.06, Math.cos(ang) * 0.14);
+      spoke.rotation.y = ang;
+      spoke.castShadow = true;
+      stool.add(spoke);
+
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.024, 14), MAT.darkTrim);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(Math.sin(ang) * 0.26, 0.024, Math.cos(ang) * 0.26);
+      stool.add(wheel);
+    }
+
+    // Pneumatic cylinder & circular footrest ring
+    addCyl(stool, 0.026, 0.03, 0.46, 18, 0, 0.29, 0, MAT.chrome, false);
+    const footRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.012, 12, 24), MAT.chrome);
+    footRing.rotation.x = Math.PI / 2;
+    footRing.position.set(0, 0.22, 0);
+    stool.add(footRing);
+
+    // Plush round swivel cushion
+    addCyl(stool, 0.21, 0.21, 0.075, 24, 0, 0.55, 0, MAT.darkTrim, false);
+    parent.add(stool);
   }
 
   // Helper to build a tiled floor slab with proper UV tiling proportional to size
@@ -453,7 +643,7 @@
     return doorObj;
   }
 
-  // Interactive Metallic Room Door (unlocked, swings/slides smoothly with [E])
+  // Interactive Metallic Room Door (unlocked, slides smoothly with [E])
   function buildMetallicRoomDoor(parent, x, z, rotY, roomSignText, accentHex) {
     const frame = new THREE.Group();
     frame.position.set(x, 0, z);
@@ -526,7 +716,7 @@
     addBox(parent, 0.4, 1.65, 2.4, cx + w / 2, HALL_H - 0.825, cz, MAT.darkTrim, true);
     buildMetallicRoomDoor(parent, cx + w / 2, cz, Math.PI / 2, "ANOMALY RESEARCH LAB", "#38bdf8");
 
-    // 6 High-Poly Lab Workbenches with Microscopes, Server Racks, Monitors & Sample Cylinders
+    // High-Poly Lab Workbenches with Microscopes, Swivel Stools, Monitors & Sample Cylinders
     const benchCoords = [
       [cx - 6.0, cz - 4.2],
       [cx + 1.5, cz - 4.2],
@@ -543,6 +733,10 @@
       addCyl(parent, 0.08, 0.14, 0.44, 16, bx + 0.1, 1.20, bz, MAT.chrome, false);
       addCyl(parent, 0.26, 0.26, 0.70, 20, bx + 1.4, 1.33, bz, MAT.glass, false);
       addCyl(parent, 0.28, 0.28, 0.06, 20, bx + 1.4, 1.69, bz, MAT.chrome, false);
+
+      // High-poly swivel lab stools at each workbench
+      buildHighPolyLabStool(parent, bx - 1.2, bz + 1.05);
+      buildHighPolyLabStool(parent, bx + 1.2, bz - 1.05);
     });
 
     // Mainframe Data Servers along West Lab Wall
@@ -587,7 +781,7 @@
       addBox(parent, 0.72, 0.68, 0.82, cx - 9.2, 1.48, cz + oz, MAT.baseboardMetal, false);
     });
 
-    // 6 High-Poly Round Dining Tables with 4 Chairs Each
+    // 6 High-Poly Round Dining Tables with 4 Ergonomic Curved-Back Cafe Chairs Each
     const sets = [
       [cx - 4.2, cz - 4.2],
       [cx + 1.8, cz - 4.2],
@@ -599,15 +793,10 @@
     sets.forEach(([tx, tz]) => {
       addCyl(parent, 1.0, 1.0, 0.06, 28, tx, 0.76, tz, MAT.woodDesk, true);
       addCyl(parent, 0.08, 0.36, 0.74, 20, tx, 0.37, tz, MAT.chrome, false);
-      [
-        [-1.28, 0],
-        [1.28, 0],
-        [0, -1.28],
-        [0, 1.28]
-      ].forEach(([ox, oz]) => {
-        addCyl(parent, 0.25, 0.25, 0.06, 20, tx + ox, 0.46, tz + oz, MAT.orangeSeat, false);
-        addCyl(parent, 0.04, 0.18, 0.44, 16, tx + ox, 0.22, tz + oz, MAT.chrome, false);
-      });
+      buildHighPolyCafeChair(parent, tx - 1.25, tz, Math.PI / 2);
+      buildHighPolyCafeChair(parent, tx + 1.25, tz, -Math.PI / 2);
+      buildHighPolyCafeChair(parent, tx, tz - 1.25, 0);
+      buildHighPolyCafeChair(parent, tx, tz + 1.25, Math.PI);
     });
 
     if (typeof window.summonItem === "function") {
@@ -634,21 +823,56 @@
     addBox(parent, 0.4, 3.05, 2.4, cx - w / 2, HALL_H + 0.02, cz, MAT.darkTrim, true);
     buildMetallicRoomDoor(parent, cx - w / 2, cz, -Math.PI / 2, "BRIEFING AUDITORIUM", "#a855f7");
 
-    // East Presentation Stage, Podium & Giant Briefing Screen
+    // East Presentation Stage with Hardwood Apron, Dual Side Steps, Detailed Podium & Giant Briefing Screen
     addBox(parent, 4.8, 0.55, 14.5, cx + 7.8, 0.275, cz, MAT.woodDesk, true);
+    addBox(parent, 4.9, 0.08, 14.6, cx + 7.8, 0.55, cz, MAT.chrome, false);
+
+    // Stage access stairs on North & South ends
+    [-7.8, 7.8].forEach((sz) => {
+      addBox(parent, 1.4, 0.28, 1.1, cx + 7.2, 0.14, cz + sz, MAT.darkSteel, true);
+      addBox(parent, 0.7, 0.55, 1.1, cx + 7.55, 0.275, cz + sz, MAT.darkSteel, true);
+    });
+
+    // Detailed Speaker's Podium with Gooseneck Mic, Telemetry Screen & Foundation Crest
     addBox(parent, 0.90, 1.28, 1.0, cx + 6.2, 1.18, cz, MAT.darkTrim, true);
+    addBox(parent, 0.98, 0.08, 1.12, cx + 6.2, 1.84, cz, MAT.woodDesk, false);
+    addBox(parent, 0.42, 0.28, 0.04, cx + 6.32, 1.96, cz, MAT.screenGlow, false, false);
+    addCyl(parent, 0.012, 0.016, 0.34, 12, cx + 5.95, 2.02, cz - 0.25, MAT.chrome, false);
+
+    // Giant Briefing Screen & Flanking Acoustic Speaker Arrays
     addBox(parent, 0.25, 3.0, 9.6, cx + 10.2, 2.85, cz, MAT.darkTrim, false);
     addBox(parent, 0.10, 2.6, 9.0, cx + 10.08, 2.85, cz, MAT.screenGlow, false, false);
+    [-5.6, 5.6].forEach((spz) => {
+      addBox(parent, 0.55, 2.4, 0.85, cx + 9.8, 2.6, cz + spz, MAT.baseboardMetal, false);
+      addCyl(parent, 0.22, 0.22, 0.06, 20, cx + 9.52, 3.1, cz + spz, MAT.darkTrim, false).rotation.z = Math.PI / 2;
+      addCyl(parent, 0.26, 0.26, 0.06, 20, cx + 9.52, 2.1, cz + spz, MAT.darkTrim, false).rotation.z = Math.PI / 2;
+    });
 
-    // 4 Tiered Stadium Seating Rows facing East stage
+    // Overhead Stage Spotlight Truss
+    addCyl(parent, 0.06, 0.06, 13.0, 14, cx + 6.5, HALL_H + 0.8, cz, MAT.chrome, false);
+    [-4.0, 0, 4.0].forEach((lz) => {
+      const can = addCyl(parent, 0.14, 0.18, 0.36, 16, cx + 6.5, HALL_H + 0.55, cz + lz, MAT.darkTrim, false);
+      can.rotation.z = -0.5;
+    });
+
+    // 4 Tiered Stadium Seating Rows with Center Aisle Step Lights & 32 High-Poly Velvet Theater Seats
     for (let row = 0; row < 4; row++) {
       const rx = cx + 2.6 - row * 2.5;
       const tierH = 0.22 * (row + 1);
       addBox(parent, 2.2, tierH, 15.0, rx, tierH / 2, cz, MAT.darkSteel, true);
-      addBox(parent, 0.44, 0.72, 14.2, rx + 0.68, tierH + 0.36, cz, MAT.woodDesk, true);
-      for (let s = -6.2; s <= 6.2; s += 1.55) {
-        addBox(parent, 0.50, 0.46, 0.54, rx - 0.15, tierH + 0.23, cz + s, MAT.orangeSeat, false);
-        addBox(parent, 0.12, 0.58, 0.54, rx - 0.38, tierH + 0.66, cz + s, MAT.orangeSeat, false);
+      // Warm amber aisle step lights along center walkway
+      addBox(parent, 0.08, 0.06, 0.75, rx + 1.11, tierH - 0.05, cz, MAT.amberGlow, false, false);
+
+      // Split lecture desks on North & South wings of each row (leaving center aisle clear!)
+      [-4.1, 4.1].forEach((wingZ) => {
+        addBox(parent, 0.44, 0.72, 6.2, rx + 0.68, tierH + 0.36, cz + wingZ, MAT.woodDesk, true);
+        addBox(parent, 0.48, 0.05, 6.25, rx + 0.68, tierH + 0.72, cz + wingZ, MAT.chrome, false);
+      });
+
+      // 8 Ultra High-Poly Velvet Theater Chairs per row (4 North wing, 4 South wing) facing East stage (+X)
+      const seatZOffsets = [-6.2, -4.75, -3.3, -1.85, 1.85, 3.3, 4.75, 6.2];
+      for (let idx = 0; idx < seatZOffsets.length; idx++) {
+        buildHighPolyAuditoriumSeat(parent, rx - 0.12, tierH, cz + seatZOffsets[idx], Math.PI / 2);
       }
     }
   }
