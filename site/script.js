@@ -5300,7 +5300,7 @@ window.addEventListener("keydown", function (e) {
     return true;
   }
 
-  function moveSCPAlongAStar(npc, goalPos, speed, dt) {
+    function moveSCPAlongAStar(npc, goalPos, speed, dt) {
     const distToGoal = Math.hypot(goalPos.x - npc.group.position.x, goalPos.z - npc.group.position.z);
     if (distToGoal <= 1.25) return distToGoal;
 
@@ -5321,17 +5321,32 @@ window.addEventListener("keydown", function (e) {
         npc.pathIndex++;
       } else {
         const step = Math.min(d, speed * dt);
-        npc.group.position.x += (dx / d) * step;
-        npc.group.position.z += (dz / d) * step;
+        let nextX = npc.group.position.x + (dx / d) * step;
+        let nextZ = npc.group.position.z + (dz / d) * step;
+        if (typeof resolveNPCCollisions === "function") {
+          const res = resolveNPCCollisions(npc, nextX, nextZ);
+          nextX = res.x;
+          nextZ = res.z;
+        }
+        npc.group.position.x = nextX;
+        npc.group.position.z = nextZ;
         npc.group.rotation.y = Math.atan2(dx, dz);
         moved = true;
       }
-    } else {
+    } else if (typeof hasLineOfSight === "function" && hasLineOfSight(npc.group.position, goalPos)) {
+      // Only move directly if there is clear unobstructed Line of Sight (never walk through closed doors/walls!)
       const dx = goalPos.x - npc.group.position.x;
       const dz = goalPos.z - npc.group.position.z;
       const step = Math.min(distToGoal - 1.15, speed * dt);
-      npc.group.position.x += (dx / distToGoal) * step;
-      npc.group.position.z += (dz / distToGoal) * step;
+      let nextX = npc.group.position.x + (dx / distToGoal) * step;
+      let nextZ = npc.group.position.z + (dz / distToGoal) * step;
+      if (typeof resolveNPCCollisions === "function") {
+        const res = resolveNPCCollisions(npc, nextX, nextZ);
+        nextX = res.x;
+        nextZ = res.z;
+      }
+      npc.group.position.x = nextX;
+      npc.group.position.z = nextZ;
       npc.group.rotation.y = Math.atan2(dx, dz);
       moved = true;
     }
@@ -5596,7 +5611,7 @@ window.addEventListener("keydown", function (e) {
   }
 
   // Inside updateAllSCPs(dt), count down pendingSCPTransfers and spawn them enraged:
-  function updatePendingSCPTransfers(dt) {
+    function updatePendingSCPTransfers(dt) {
     if (typeof isDead !== "undefined" && isDead) return;
     for (let i = pendingSCPTransfers.length - 1; i >= 0; i--) {
       const p = pendingSCPTransfers[i];
@@ -5620,6 +5635,11 @@ window.addEventListener("keydown", function (e) {
       }
     }
   }
-window.registerEngineFrameHook(updateAllSCPs);
+
+  window.registerEngineFrameHook(function (dt) {
+    updatePendingSCPTransfers(dt);
+    updateAllSCPs(dt);
+  });
   }
 })();
+
