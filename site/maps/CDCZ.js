@@ -1,925 +1,1048 @@
 /*=========================================================/
-/============[ MAPS / CDCZ.js - SITE-19 ]=================/
-/====[ Class-D Containment Zone (Ultra High-Poly) ]========/
+/=============[ MAPS / CDCZ.JS - HIGH POLY ]==============/
+/======[ Class-D Containment Zone - Site-19 ]=============/
 /=========================================================*/
 
 (function () {
   "use strict";
 
   const YELLOW_LINE_Z = -18.5;
-  const interactiveDoors = [];
-  const cdczGuards = [];
-
-  let blastDoorLeft = null;
-  let blastDoorRight = null;
-  let blastDoorOpen = false;
-  let yellowLineMesh = null;
-  let alarmBeaconLight = null;
   let yellowLineBreached = false;
+  let cdczGuards = [];
+  let cdczDoors = [];
+  let sittingState = null;
 
+  // Basketball state
   let basketballMesh = null;
   let basketballVel = new THREE.Vector3();
-  let playerHoldingBall = false;
+  let basketballHeld = false;
   let courtScore = { home: 0, away: 0 };
-  let scoreboardTex = null;
-  let scoreboardCanvas = null;
-  let activeSeat = null;
+  let scoreboardSprite = null;
+  let basketScoreCooldown = 0;
 
-  function makeMat(color, roughness = 0.72, metalness = 0.15, extra = {}) {
-    return new THREE.MeshStandardMaterial(
-      Object.assign({ color, roughness, metalness }, extra)
-    );
-  }
+  // High-poly reusable PBR Materials
+  const MAT = {
+    concreteFloor: new THREE.MeshStandardMaterial({ color: 0x333840, roughness: 0.85, metalness: 0.1 }),
+    atriumTile: new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.55, metalness: 0.2 }),
+    commonsCarpet: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.92, metalness: 0.05 }),
+    concreteWall: new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.78, metalness: 0.12 }),
+    darkTrim: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.6 }),
+    steel: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.85 }),
+    chrome: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.14, metalness: 0.95 }),
+    darkSteel: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.8 }),
+    cellMattress: new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9, metalness: 0.05 }),
+    pillow: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85, metalness: 0.02 }),
+    orangeBlanket: new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.85, metalness: 0.05 }),
+    orangeSeat: new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.48, metalness: 0.12 }),
+    loungeFabric: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.88, metalness: 0.05 }),
+    loungeCushion: new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.82, metalness: 0.08 }),
+    hazardYellow: new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xfacc15,
+      emissiveIntensity: 0.3,
+      roughness: 0.4,
+      metalness: 0.2
+    }),
+    blastDoor: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.88 }),
+    glass: new THREE.MeshPhysicalMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.34,
+      roughness: 0.08,
+      metalness: 0.1
+    }),
+    courtWood: new THREE.MeshStandardMaterial({ color: 0xc28540, roughness: 0.36, metalness: 0.08 }),
+    courtLine: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }),
+    courtPaint: new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.55 }),
+    rimOrange: new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.35, metalness: 0.6 }),
+    emissiveTube: new THREE.MeshBasicMaterial({ color: 0xf1f5f9 })
+  };
 
-  function addBox(parent, w, h, d, x, y, z, mat, solid = false) {
+  function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     mesh.position.set(x, y, z);
-    mesh.castShadow = true;
+    mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     parent.add(mesh);
     if (solid && typeof window.registerCollider === "function") {
-      window.registerCollider(mesh, true);
+      window.registerCollider(mesh);
     }
     return mesh;
   }
 
-  function addCyl(parent, rTop, rBot, h, segs, x, y, z, mat, solid = false) {
+  function addCyl(parent, rTop, rBot, h, segs, x, y, z, mat, solid = false, castShadow = true) {
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, segs), mat);
     mesh.position.set(x, y, z);
-    mesh.castShadow = true;
+    mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     parent.add(mesh);
     if (solid && typeof window.registerCollider === "function") {
-      window.registerCollider(mesh, true);
+      window.registerCollider(mesh);
     }
     return mesh;
   }
 
-  function addSphere(parent, r, wSeg, hSeg, x, y, z, mat) {
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, wSeg, hSeg), mat);
-    mesh.position.set(x, y, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-    return mesh;
-  }
+  // =========================================================
+  // ULTRA HIGH-POLY FURNITURE & PROPS
+  // =========================================================
 
-  function addTorus(parent, r, tube, rSeg, tSeg, x, y, z, rx, ry, rz, mat) {
-    const mesh = new THREE.Mesh(new THREE.TorusGeometry(r, tube, rSeg, tSeg), mat);
-    mesh.position.set(x, y, z);
-    mesh.rotation.set(rx, ry, rz);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-    return mesh;
-  }
-
-  function updateScoreboard() {
-    if (!scoreboardCanvas || !scoreboardTex) return;
-    const ctx = scoreboardCanvas.getContext("2d");
-    ctx.fillStyle = "#090d16";
-    ctx.fillRect(0, 0, 256, 128);
-    ctx.strokeStyle = "#38bdf8";
-    ctx.lineWidth = 6;
-    ctx.strokeRect(4, 4, 248, 120);
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "bold 18px monospace";
-    ctx.textAlign = "center";
-    ctx.fillText("CDCZ REC COURT", 128, 30);
-    ctx.fillStyle = "#f97316";
-    ctx.font = "bold 46px monospace";
-    ctx.fillText(
-      `${String(courtScore.home).padStart(2, "0")} - ${String(courtScore.away).padStart(2, "0")}`,
-      128,
-      88
-    );
-    scoreboardTex.needsUpdate = true;
-  }
-
-  function sitOnChair(seatX, seatY, seatZ, lookX, lookZ) {
-    if (activeSeat) {
-      standUpFromChair();
-      return;
-    }
-    activeSeat = {
-      prevX: Player_X,
-      prevY: Player_Y,
-      prevZ: Player_Z
-    };
-    const yaw = Math.atan2(seatX - lookX, seatZ - lookZ);
-    window.setPlayerPosition(seatX, seatY, seatZ, yaw);
-    if (typeof window.showStatusToast === "function") {
-      window.showStatusToast("Seated. Press [E] or [Space] to stand up.", "#38bdf8");
-    }
-  }
-
-  function standUpFromChair() {
-    if (!activeSeat) return;
-    window.setPlayerPosition(activeSeat.prevX, 0, activeSeat.prevZ);
-    activeSeat = null;
-  }
-
-  /* ==========================================================================
-     HIGH-POLY FURNITURE BUILDERS (CHAIRS, COUCHES, TABLES, CAMERAS)
-     ========================================================================== */
-  function buildHighPolyDiningChair(parent, x, z, rotY, lookX, lookZ) {
+  function buildHighPolyDiningChair(parent, x, z, rotY) {
     const chair = new THREE.Group();
     chair.position.set(x, 0, z);
     chair.rotation.y = rotY;
-    parent.add(chair);
 
-    const chromeMat = makeMat(0xd1d5db, 0.22, 0.92);
-    const shellMat = makeMat(0xea580c, 0.45, 0.12);
-    const cushionMat = makeMat(0x1e293b, 0.85, 0.05);
-    const rubberMat = makeMat(0x0f172a, 0.9, 0.05);
-
-    // 4 Tapered Tubular Steel Legs + Rubber Floor Glides + Cross Braces
+    // 4 splayed tubular chrome legs + rubber floor glides
     const legOffsets = [
-      [-0.21, -0.20, -0.05, -0.05],
-      [0.21, -0.20, 0.05, -0.05],
-      [-0.21, 0.20, -0.05, 0.05],
-      [0.21, 0.20, 0.05, 0.05]
+      [-0.21, -0.21, 0.06, 0.06],
+      [0.21, -0.21, -0.06, 0.06],
+      [-0.21, 0.21, 0.06, -0.06],
+      [0.21, 0.21, -0.06, -0.06]
     ];
-    legOffsets.forEach(([lx, lz, tiltX, tiltZ]) => {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.012, 0.46, 16), chromeMat);
+    for (let i = 0; i < legOffsets.length; i++) {
+      const [lx, lz, rx, rz] = legOffsets[i];
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.014, 0.46, 16), MAT.chrome);
       leg.position.set(lx, 0.23, lz);
-      leg.rotation.set(tiltZ, 0, -tiltX);
+      leg.rotation.set(rz, 0, rx);
       leg.castShadow = true;
+      leg.receiveShadow = true;
       chair.add(leg);
-      addCyl(chair, 0.016, 0.018, 0.025, 14, lx * 1.08, 0.012, lz * 1.08, rubberMat, false);
-    });
+
+      const glide = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.018, 16), MAT.darkTrim);
+      glide.position.set(lx * 1.06, 0.009, lz * 1.06);
+      glide.castShadow = true;
+      chair.add(glide);
+    }
+
     // Under-seat H-frame crossbars
-    addCyl(chair, 0.012, 0.012, 0.40, 12, 0, 0.24, -0.19, chromeMat, false).rotation.z = Math.PI / 2;
-    addCyl(chair, 0.012, 0.012, 0.40, 12, 0, 0.24, 0.19, chromeMat, false).rotation.z = Math.PI / 2;
-    addCyl(chair, 0.012, 0.012, 0.38, 12, 0, 0.24, 0, chromeMat, false).rotation.x = Math.PI / 2;
+    const bar1 = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.40, 12), MAT.darkSteel);
+    bar1.rotation.z = Math.PI / 2;
+    bar1.position.set(0, 0.42, -0.15);
+    chair.add(bar1);
 
-    // Molded Ergonomic Seat Pan with Rounded Front Waterfall Lip + Padded Cushion
-    addBox(chair, 0.46, 0.035, 0.44, 0, 0.46, 0, shellMat, false);
-    const frontLip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.46, 18), shellMat);
-    frontLip.rotation.z = Math.PI / 2;
-    frontLip.position.set(0, 0.452, 0.22);
-    chair.add(frontLip);
-    addBox(chair, 0.41, 0.028, 0.38, 0, 0.488, 0.01, cushionMat, false);
+    const bar2 = bar1.clone();
+    bar2.position.set(0, 0.42, 0.15);
+    chair.add(bar2);
 
-    // Dual Curved Spine Uprights
-    [-0.14, 0.14].forEach((sx) => {
-      const upright = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.017, 0.46, 16), chromeMat);
-      upright.position.set(sx, 0.67, -0.22);
-      upright.rotation.x = -0.14;
-      upright.castShadow = true;
-      chair.add(upright);
+    // Contoured seat pan + front waterfall cushion edge
+    const seatBase = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.03, 0.44), MAT.darkSteel);
+    seatBase.position.set(0, 0.445, 0);
+    seatBase.castShadow = true;
+    seatBase.receiveShadow = true;
+    chair.add(seatBase);
+
+    const seatPad = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.045, 0.40), MAT.orangeSeat);
+    seatPad.position.set(0, 0.475, -0.01);
+    seatPad.castShadow = true;
+    seatPad.receiveShadow = true;
+    chair.add(seatPad);
+
+    const frontBolster = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.44, 20), MAT.orangeSeat);
+    frontBolster.rotation.z = Math.PI / 2;
+    frontBolster.position.set(0, 0.472, 0.19);
+    frontBolster.castShadow = true;
+    chair.add(frontBolster);
+
+    // Dual curved backrest uprights
+    [-0.17, 0.17].forEach((bx) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.46, 16), MAT.chrome);
+      post.position.set(bx, 0.67, -0.21);
+      post.rotation.x = -0.14;
+      post.castShadow = true;
+      chair.add(post);
     });
 
-    // Contoured Curved Backrest Shell (Cylinder segment) + Lumbar Pad
-    const backCurve = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.38, 0.38, 0.24, 24, 1, true, Math.PI * 0.78, Math.PI * 0.44),
-      shellMat
+    // Ergonomic curved backrest shell + padded cushion
+    const backShell = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.28, 0.24, 24, 1, true, Math.PI * 0.72, Math.PI * 0.56),
+      MAT.darkSteel
     );
-    backCurve.position.set(0, 0.76, 0.13);
-    backCurve.rotation.x = -0.12;
-    backCurve.castShadow = true;
-    chair.add(backCurve);
+    backShell.position.set(0, 0.78, 0.04);
+    backShell.castShadow = true;
+    chair.add(backShell);
 
-    const backInner = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.372, 0.372, 0.22, 24, 1, true, Math.PI * 0.80, Math.PI * 0.40),
-      cushionMat
+    const backPad = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.268, 0.268, 0.21, 24, 1, false, Math.PI * 0.74, Math.PI * 0.52),
+      MAT.orangeSeat
     );
-    backInner.position.set(0, 0.76, 0.135);
-    backInner.rotation.x = -0.12;
-    chair.add(backInner);
+    backPad.position.set(0, 0.78, 0.045);
+    backPad.castShadow = true;
+    backPad.receiveShadow = true;
+    chair.add(backPad);
 
-    // Tubular Armrests with Molded Pads
-    [-0.245, 0.245].forEach((ax) => {
-      addCyl(chair, 0.013, 0.013, 0.18, 12, ax, 0.55, 0.12, chromeMat, false);
-      addCyl(chair, 0.013, 0.013, 0.18, 12, ax, 0.55, -0.14, chromeMat, false);
-      addBox(chair, 0.045, 0.024, 0.32, ax, 0.645, -0.01, rubberMat, false);
+    // Tubular armrests with padded tops
+    [-0.24, 0.24].forEach((ax) => {
+      const armSupport = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.20, 12), MAT.chrome);
+      armSupport.position.set(ax, 0.55, 0.04);
+      armSupport.castShadow = true;
+      chair.add(armSupport);
+
+      const armPad = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.025, 0.28), MAT.darkTrim);
+      armPad.position.set(ax, 0.655, -0.02);
+      armPad.castShadow = true;
+      chair.add(armPad);
     });
 
-    // Interactive invisible hitbox collider for sitting
-    const hitbox = addBox(
-      chair,
-      0.52,
-      0.88,
-      0.52,
-      0,
-      0.44,
-      0,
-      makeMat(0x000000, 1, 0, { transparent: true, opacity: 0 }),
-      true
+    // Invisible interaction collider for [E] sitting
+    const hitBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.55, 0.9, 0.55),
+      new THREE.MeshBasicMaterial({ visible: false })
     );
-    const sitHandler = () => sitOnChair(x, -0.25, z, lookX, lookZ);
-    chair.traverse((c) => {
-      if (c.isMesh) c.userData.onInteract = sitHandler;
-    });
-    hitbox.userData.onInteract = sitHandler;
+    hitBox.position.set(0, 0.45, 0);
+    hitBox.userData.onInteract = () => {
+      toggleSitOnChair(x, z, rotY);
+    };
+    chair.add(hitBox);
+
+    parent.add(chair);
   }
 
-  function buildHighPolyLoungeSofa(parent, x, z, rotY, lookX, lookZ) {
+  function buildHighPolyLoungeSofa(parent, x, z, rotY) {
     const sofa = new THREE.Group();
     sofa.position.set(x, 0, z);
     sofa.rotation.y = rotY;
-    parent.add(sofa);
 
-    const frameMat = makeMat(0x1e293b, 0.45, 0.8);
-    const cushionMat = makeMat(0xc2410c, 0.82, 0.08);
-    const pipingMat = makeMat(0x0f172a, 0.75, 0.1);
-    const chromeMat = makeMat(0xcbd5e1, 0.22, 0.92);
+    // Brushed steel base plinth & 4 cylindrical legs
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.14, 0.86), MAT.darkSteel);
+    plinth.position.set(0, 0.15, 0);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    sofa.add(plinth);
 
-    // Heavy Steel Base Plinth & 4 Brushed Legs
-    addBox(sofa, 2.24, 0.12, 0.82, 0, 0.18, 0, frameMat, true);
     [
-      [-1.02, -0.34], [1.02, -0.34],
-      [-1.02, 0.34],  [1.02, 0.34]
+      [-1.08, -0.35],
+      [1.08, -0.35],
+      [-1.08, 0.35],
+      [1.08, 0.35]
     ].forEach(([lx, lz]) => {
-      addCyl(sofa, 0.028, 0.022, 0.12, 16, lx, 0.06, lz, chromeMat, false);
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.024, 0.09, 18), MAT.chrome);
+      foot.position.set(lx, 0.045, lz);
+      foot.castShadow = true;
+      sofa.add(foot);
     });
 
-    // 3 Individual Plump Seat Cushions with Rounded Front Bolsters
-    [-0.71, 0, 0.71].forEach((cx) => {
-      addBox(sofa, 0.68, 0.16, 0.72, cx, 0.32, 0.03, cushionMat, false);
-      const bolster = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.68, 20), cushionMat);
+    // 3 individual sculpted seat cushions with rounded front bolsters
+    [-0.74, 0, 0.74].forEach((cx) => {
+      const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.71, 0.18, 0.74), MAT.loungeCushion);
+      cushion.position.set(cx, 0.31, 0.04);
+      cushion.castShadow = true;
+      cushion.receiveShadow = true;
+      sofa.add(cushion);
+
+      const bolster = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 0.70, 20), MAT.loungeCushion);
       bolster.rotation.z = Math.PI / 2;
-      bolster.position.set(cx, 0.32, 0.39);
+      bolster.position.set(cx, 0.31, 0.40);
+      bolster.castShadow = true;
       sofa.add(bolster);
-      addBox(sofa, 0.68, 0.015, 0.74, cx, 0.245, 0.03, pipingMat, false);
 
-      // Matching Angled Backrest Cushion
-      const backCush = new THREE.Mesh(new THREE.BoxGeometry(0.67, 0.42, 0.16), cushionMat);
-      backCush.position.set(cx, 0.56, -0.27);
-      backCush.rotation.x = -0.14;
-      backCush.castShadow = true;
-      sofa.add(backCush);
+      // Angled backrest pillow
+      const backCushion = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.44, 0.18), MAT.loungeFabric);
+      backCushion.position.set(cx, 0.58, -0.29);
+      backCushion.rotation.x = -0.14;
+      backCushion.castShadow = true;
+      backCushion.receiveShadow = true;
+      sofa.add(backCushion);
     });
 
-    // Steel Back Frame & Padded Bolster Armrests
-    addBox(sofa, 2.26, 0.64, 0.10, 0, 0.46, -0.38, frameMat, true);
-    [-1.08, 1.08].forEach((ax) => {
-      addBox(sofa, 0.14, 0.42, 0.82, ax, 0.35, 0, frameMat, true);
-      const armRoll = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.80, 18), cushionMat);
+    // Rear frame & rolled armrests
+    const rearFrame = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.68, 0.14), MAT.darkTrim);
+    rearFrame.position.set(0, 0.48, -0.39);
+    rearFrame.castShadow = true;
+    rearFrame.receiveShadow = true;
+    sofa.add(rearFrame);
+
+    [-1.16, 1.16].forEach((ax) => {
+      const armBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 0.86), MAT.loungeFabric);
+      armBox.position.set(ax, 0.40, 0);
+      armBox.castShadow = true;
+      armBox.receiveShadow = true;
+      sofa.add(armBox);
+
+      const armRoll = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.86, 20), MAT.loungeCushion);
       armRoll.rotation.x = Math.PI / 2;
-      armRoll.position.set(ax, 0.58, 0);
+      armRoll.position.set(ax, 0.61, 0);
+      armRoll.castShadow = true;
       sofa.add(armRoll);
     });
 
-    const sitHandler = () => sitOnChair(x, -0.25, z, lookX, lookZ);
-    sofa.traverse((c) => {
-      if (c.isMesh) c.userData.onInteract = sitHandler;
+    // Solid collider & sit trigger
+    const colBox = addBox(sofa, 2.46, 0.82, 0.90, 0, 0.41, 0, MAT.darkTrim, true, false);
+    colBox.visible = false;
+    colBox.userData.onInteract = () => {
+      toggleSitOnChair(x, z, rotY);
+    };
+
+    parent.add(sofa);
+  }
+
+  function buildHighPolyCoffeeTable(parent, x, z) {
+    const tbl = new THREE.Group();
+    tbl.position.set(x, 0, z);
+
+    // Chrome cross frame
+    [-0.55, 0.55].forEach((lx) => {
+      [-0.28, 0.28].forEach((lz) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.42, 16), MAT.chrome);
+        leg.position.set(lx, 0.21, lz);
+        leg.castShadow = true;
+        tbl.add(leg);
+      });
     });
+
+    // Lower magazine shelf
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.025, 0.60), MAT.darkSteel);
+    shelf.position.set(0, 0.16, 0);
+    shelf.castShadow = true;
+    shelf.receiveShadow = true;
+    tbl.add(shelf);
+
+    // Tempered glass tabletop with steel trim
+    const glassTop = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.03, 0.68), MAT.glass);
+    glassTop.position.set(0, 0.43, 0);
+    glassTop.receiveShadow = true;
+    tbl.add(glassTop);
+
+    const col = addBox(tbl, 1.26, 0.45, 0.68, 0, 0.225, 0, MAT.darkTrim, true, false);
+    col.visible = false;
+    parent.add(tbl);
+  }
+
+  function buildHighPolyDiningTable(parent, x, z) {
+    const tbl = new THREE.Group();
+    tbl.position.set(x, 0, z);
+
+    // Dual heavy cast-iron pedestals with circular floor flanges
+    [-0.85, 0.85].forEach((px) => {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.03, 24), MAT.darkTrim);
+      base.position.set(px, 0.015, 0);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      tbl.add(base);
+
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.72, 20), MAT.darkSteel);
+      col.position.set(px, 0.37, 0);
+      col.castShadow = true;
+      tbl.add(col);
+    });
+
+    // Beveled tabletop & stainless steel edge band
+    const top = new THREE.Mesh(new THREE.BoxGeometry(2.50, 0.055, 1.08), MAT.steel);
+    top.position.set(0, 0.75, 0);
+    top.castShadow = true;
+    top.receiveShadow = true;
+    tbl.add(top);
+
+    const edgeTrim = new THREE.Mesh(new THREE.BoxGeometry(2.53, 0.04, 1.11), MAT.darkTrim);
+    edgeTrim.position.set(0, 0.745, 0);
+    edgeTrim.castShadow = true;
+    tbl.add(edgeTrim);
+
+    // Center napkin & condiment caddy
+    const caddy = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.14, 0.14), MAT.chrome);
+    caddy.position.set(0, 0.84, 0);
+    caddy.castShadow = true;
+    tbl.add(caddy);
+
+    // Detailed food trays, bowls, and cups on the table
+    const traySpots = [
+      [-0.72, -0.28],
+      [0.72, -0.28],
+      [-0.72, 0.28],
+      [0.72, 0.28]
+    ];
+    traySpots.forEach(([tx, tz], idx) => {
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.016, 0.30), MAT.orangeSeat);
+      tray.position.set(tx, 0.786, tz);
+      tray.castShadow = true;
+      tray.receiveShadow = true;
+      tbl.add(tray);
+
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.075, 0.018, 20), MAT.pillow);
+      plate.position.set(tx - 0.06, 0.80, tz);
+      plate.castShadow = true;
+      tbl.add(plate);
+
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.028, 0.10, 16), MAT.chrome);
+      cup.position.set(tx + 0.12, 0.84, tz + (idx % 2 === 0 ? -0.05 : 0.05));
+      cup.castShadow = true;
+      tbl.add(cup);
+    });
+
+    const tblCol = addBox(tbl, 2.52, 0.78, 1.10, 0, 0.39, 0, MAT.darkTrim, true, false);
+    tblCol.visible = false;
+
+    // 4 high-poly ergonomic dining chairs around the table
+    buildHighPolyDiningChair(parent, x - 0.68, z - 0.78, 0);
+    buildHighPolyDiningChair(parent, x + 0.68, z - 0.78, 0);
+    buildHighPolyDiningChair(parent, x - 0.68, z + 0.78, Math.PI);
+    buildHighPolyDiningChair(parent, x + 0.68, z + 0.78, Math.PI);
+
+    parent.add(tbl);
+  }
+
+  function buildHighPolyCell(parent, index, xCenter, zCenter, side, startOpen) {
+    const cellW = 4.2;
+    const cellD = 3.6;
+    const cellH = 3.8;
+    const dir = side === "west" ? 1 : -1;
+    const frontX = xCenter + dir * (cellW / 2);
+
+    // Side & back walls
+    addBox(parent, cellW, cellH, 0.24, xCenter, cellH / 2, zCenter - cellD / 2, MAT.concreteWall, true);
+    addBox(parent, cellW, cellH, 0.24, xCenter, cellH / 2, zCenter + cellD / 2, MAT.concreteWall, true);
+    addBox(parent, 0.26, cellH, cellD, xCenter - dir * (cellW / 2), cellH / 2, zCenter, MAT.concreteWall, true);
+
+    // Front doorway framing & header
+    addBox(parent, 0.26, cellH, 0.95, frontX, cellH / 2, zCenter - 1.32, MAT.darkTrim, true);
+    addBox(parent, 0.26, cellH, 0.95, frontX, cellH / 2, zCenter + 1.32, MAT.darkTrim, true);
+    addBox(parent, 0.30, 1.25, cellD, frontX, 3.18, zCenter, MAT.darkTrim, true);
+
+    // Overhead slide rail housing
+    addBox(parent, 0.36, 0.14, 3.4, frontX, 2.52, zCenter, MAT.steel, false);
+
+    // Cell ID Plaque
+    const labelCanvas = document.createElement("canvas");
+    labelCanvas.width = 256;
+    labelCanvas.height = 96;
+    const lctx = labelCanvas.getContext("2d");
+    lctx.fillStyle = "#0f172a";
+    lctx.fillRect(0, 0, 256, 96);
+    lctx.strokeStyle = "#f97316";
+    lctx.lineWidth = 6;
+    lctx.strokeRect(4, 4, 248, 88);
+    lctx.fillStyle = "#f8fafc";
+    lctx.font = "bold 40px monospace";
+    lctx.textAlign = "center";
+    lctx.fillText(`CELL ${String(index).padStart(2, "0")}`, 128, 62);
+    const signTex = new THREE.CanvasTexture(labelCanvas);
+    const signMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.85, 0.32),
+      new THREE.MeshBasicMaterial({ map: signTex })
+    );
+    signMesh.position.set(frontX + dir * 0.17, 2.95, zCenter);
+    signMesh.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    parent.add(signMesh);
+
+    // High-Poly Double Bunk Bed tucked cleanly against North wall
+    const bedGroup = new THREE.Group();
+    const bedX = xCenter - dir * 0.55;
+    const bedZ = zCenter - 1.26;
+    bedGroup.position.set(bedX, 0, bedZ);
+
+    [
+      [-0.96, -0.44],
+      [0.96, -0.44],
+      [-0.96, 0.44],
+      [0.96, 0.44]
+    ].forEach(([px, pz]) => {
+      addCyl(bedGroup, 0.032, 0.032, 2.18, 16, px, 1.09, pz, MAT.darkSteel, false);
+    });
+
+    // Lower & Upper bunks + mattresses + pillows + blankets + guardrail + ladder
+    addBox(bedGroup, 1.98, 0.07, 0.92, 0, 0.45, 0, MAT.darkSteel, false);
+    addBox(bedGroup, 1.90, 0.13, 0.84, 0, 0.55, 0, MAT.cellMattress, false);
+    addBox(bedGroup, 1.15, 0.145, 0.85, 0.25, 0.555, 0, MAT.orangeBlanket, false);
+    addBox(bedGroup, 0.36, 0.09, 0.54, -0.68, 0.64, 0, MAT.pillow, false);
+
+    addBox(bedGroup, 1.98, 0.07, 0.92, 0, 1.56, 0, MAT.darkSteel, false);
+    addBox(bedGroup, 1.90, 0.13, 0.84, 0, 1.66, 0, MAT.cellMattress, false);
+    addBox(bedGroup, 1.15, 0.145, 0.85, 0.25, 1.665, 0, MAT.orangeBlanket, false);
+    addBox(bedGroup, 0.36, 0.09, 0.54, -0.68, 1.75, 0, MAT.pillow, false);
+    addBox(bedGroup, 1.35, 0.035, 0.035, 0.15, 1.88, 0.44, MAT.steel, false);
+
+    [-0.78, -0.46].forEach((lx) => {
+      addCyl(bedGroup, 0.02, 0.02, 1.75, 12, lx, 0.88, 0.47, MAT.steel, false);
+    });
+    for (let r = 0; r < 5; r++) {
+      addBox(bedGroup, 0.32, 0.024, 0.024, -0.62, 0.34 + r * 0.32, 0.47, MAT.steel, false);
+    }
+
+    const bedCollider = addBox(parent, 2.02, 2.15, 0.96, bedX, 1.075, bedZ, MAT.darkSteel, true, false);
+    bedCollider.visible = false;
+    parent.add(bedGroup);
+
+    // High-Poly Stainless Steel Toilet & Sink Combo Unit in South-Back corner
+    const unitGroup = new THREE.Group();
+    const unitX = xCenter - dir * 1.48;
+    const unitZ = zCenter + 1.18;
+    unitGroup.position.set(unitX, 0, unitZ);
+
+    addCyl(unitGroup, 0.19, 0.23, 0.38, 24, 0, 0.19, 0, MAT.chrome, false);
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.17, 0.22, 24), MAT.chrome);
+    bowl.position.set(0, 0.44, 0.08);
+    bowl.scale.set(0.92, 1, 1.18);
+    bowl.castShadow = true;
+    bowl.receiveShadow = true;
+    unitGroup.add(bowl);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.20, 0.032, 16, 28), MAT.steel);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(0, 0.55, 0.08);
+    rim.scale.set(0.92, 1.18, 1);
+    unitGroup.add(rim);
+
+    addBox(unitGroup, 0.48, 0.94, 0.42, 0, 0.47, -0.24, MAT.chrome, false);
+    addCyl(unitGroup, 0.14, 0.11, 0.10, 20, 0, 0.95, -0.22, MAT.steel, false);
+    addCyl(unitGroup, 0.015, 0.015, 0.12, 12, 0, 1.02, -0.34, MAT.chrome, false);
+
+    const unitCollider = addBox(parent, 0.54, 1.05, 0.78, unitX, 0.525, unitZ - 0.04, MAT.chrome, true, false);
+    unitCollider.visible = false;
+    parent.add(unitGroup);
+
+    // Overhead Recessed Cell Light
+    addBox(parent, 1.1, 0.06, 0.28, xCenter, cellH - 0.04, zCenter, MAT.emissiveTube, false, false);
+
+    // Interactive Sliding Cell Door
+    const doorGroup = new THREE.Group();
+    const closedZ = zCenter;
+    const openZ = zCenter + 1.55;
+    doorGroup.position.set(frontX, 0, startOpen ? openZ : closedZ);
+
+    addBox(doorGroup, 0.09, 2.42, 0.07, 0, 1.21, -0.78, MAT.steel, false);
+    addBox(doorGroup, 0.09, 2.42, 0.07, 0, 1.21, 0.78, MAT.steel, false);
+    addBox(doorGroup, 0.09, 0.08, 1.62, 0, 2.40, 0, MAT.steel, false);
+    addBox(doorGroup, 0.09, 0.08, 1.62, 0, 0.06, 0, MAT.steel, false);
+    addBox(doorGroup, 0.10, 0.14, 1.60, 0, 1.18, 0, MAT.darkTrim, false);
+
+    for (let b = -3; b <= 3; b++) {
+      addCyl(doorGroup, 0.018, 0.018, 2.34, 14, 0, 1.21, b * 0.21, MAT.chrome, false);
+    }
+
+    const doorCol = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 2.42, 1.62),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    doorCol.position.set(0, 1.21, 0);
+    doorGroup.add(doorCol);
+    if (typeof window.registerCollider === "function") {
+      window.registerCollider(doorCol);
+    }
+
+    const doorEntry = {
+      group: doorGroup,
+      collider: doorCol,
+      isOpen: !!startOpen,
+      closedZ,
+      openZ
+    };
+
+    const toggleCellDoor = () => {
+      doorEntry.isOpen = !doorEntry.isOpen;
+    };
+    doorGroup.traverse((child) => {
+      if (child.isMesh) {
+        child.userData.onInteract = toggleCellDoor;
+      }
+    });
+
+    parent.add(doorGroup);
+    cdczDoors.push(doorEntry);
   }
 
   function buildSecurityCamera(parent, x, y, z, rotY) {
-    const cam = new THREE.Group();
-    cam.position.set(x, y, z);
-    cam.rotation.y = rotY;
-    parent.add(cam);
+    const camGroup = new THREE.Group();
+    camGroup.position.set(x, y, z);
+    camGroup.rotation.y = rotY;
 
-    const bodyMat = makeMat(0xe2e8f0, 0.35, 0.5);
-    const darkMat = makeMat(0x0f172a, 0.25, 0.8);
-    const lensMat = makeMat(0x0284c7, 0.08, 0.95);
-    const ledMat = makeMat(0xff1111, 0.2, 0.1, { emissive: new THREE.Color(0xff0000), emissiveIntensity: 2.0 });
+    addBox(camGroup, 0.12, 0.12, 0.05, 0, 0, 0, MAT.darkTrim, false);
+    addCyl(camGroup, 0.025, 0.025, 0.22, 12, 0, -0.05, 0.10, MAT.steel, false);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.32), MAT.chrome);
+    body.position.set(0, -0.14, 0.24);
+    body.rotation.x = 0.38;
+    body.castShadow = true;
+    camGroup.add(body);
 
-    // Wall Bracket & Swivel Joint
-    addBox(cam, 0.16, 0.16, 0.04, 0, 0, 0, darkMat, false);
-    addCyl(cam, 0.025, 0.025, 0.22, 14, 0, -0.05, 0.10, darkMat, false).rotation.x = Math.PI / 2;
-    addSphere(cam, 0.042, 16, 16, 0, -0.06, 0.20, darkMat);
+    const led = new THREE.Mesh(
+      new THREE.SphereGeometry(0.02, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff1111 })
+    );
+    led.position.set(0.05, -0.12, 0.39);
+    camGroup.add(led);
 
-    // Camera Housing + Sun Hood + Glass Lens + Blinking Tally LED
-    const head = new THREE.Group();
-    head.position.set(0, -0.08, 0.24);
-    head.rotation.x = 0.32;
-    cam.add(head);
-
-    addBox(head, 0.15, 0.13, 0.32, 0, 0, 0.10, bodyMat, false);
-    addBox(head, 0.165, 0.025, 0.36, 0, 0.072, 0.12, bodyMat, false);
-    addCyl(head, 0.048, 0.048, 0.06, 20, 0, -0.005, 0.27, darkMat, false).rotation.x = Math.PI / 2;
-    addCyl(head, 0.036, 0.036, 0.02, 20, 0, -0.005, 0.295, lensMat, false).rotation.x = Math.PI / 2;
-    addSphere(head, 0.012, 10, 10, 0.048, 0.04, 0.265, ledMat);
+    parent.add(camGroup);
   }
 
-  /* ==========================================================================
-     HIGH-POLY CELL BLOCK (12 CELLS)
-     ========================================================================== */
-  function buildHighPolyCell(parent, cellNum, xCenter, zCenter, facingDir) {
-    const cellGroup = new THREE.Group();
-    parent.add(cellGroup);
-
-    const concreteMat = makeMat(0x525866, 0.88, 0.06);
-    const trimMat = makeMat(0x27303f, 0.55, 0.5);
-    const darkSteelMat = makeMat(0x1f2937, 0.42, 0.82);
-    const chromeMat = makeMat(0xcbd5e1, 0.22, 0.92);
-    const mattressMat = makeMat(0xd1d5db, 0.9, 0.02);
-    const blanketMat = makeMat(0xea580c, 0.85, 0.05);
-    const pillowMat = makeMat(0xf8fafc, 0.85, 0.02);
-
-    const cellW = 4.2;
-    const cellD = 3.8;
-    const cellH = 3.6;
-    const backX = xCenter - facingDir * (cellW / 2);
-    const frontX = xCenter + facingDir * (cellW / 2);
-
-    // Concrete Walls, Baseboard Trim & Ceiling
-    addBox(cellGroup, 0.28, cellH, cellD, backX, cellH / 2, zCenter, concreteMat, true);
-    addBox(cellGroup, cellW, cellH, 0.24, xCenter, cellH / 2, zCenter - cellD / 2, concreteMat, true);
-    addBox(cellGroup, cellW, cellH, 0.24, xCenter, cellH / 2, zCenter + cellD / 2, concreteMat, true);
-    addBox(cellGroup, cellW, 0.25, cellD, xCenter, cellH, zCenter, concreteMat, false);
-    addBox(cellGroup, 0.32, 0.14, cellD, backX + facingDir * 0.02, 0.07, zCenter, trimMat, false);
-
-    // Front Wall Pillars + Overhead Door Track Housing
-    addBox(cellGroup, 0.28, cellH, 1.15, frontX, cellH / 2, zCenter - 1.32, concreteMat, true);
-    addBox(cellGroup, 0.28, cellH, 1.15, frontX, cellH / 2, zCenter + 1.32, concreteMat, true);
-    addBox(cellGroup, 0.34, 1.12, 1.52, frontX, 3.04, zCenter, darkSteelMat, true);
-    addBox(cellGroup, 0.38, 0.12, 3.6, frontX, 2.48, zCenter, trimMat, false);
-
-    // High-Poly Double Bunk Bed (North Wall — leaves center spawn completely open)
-    const bedX = backX + facingDir * 1.15;
-    const bedZ = zCenter - 1.28;
-    const bedW = 1.95;
-    const bedD = 0.92;
-
-    [
-      [-bedW / 2, -bedD / 2],
-      [bedW / 2, -bedD / 2],
-      [-bedW / 2, bedD / 2],
-      [bedW / 2, bedD / 2]
-    ].forEach(([px, pz]) => {
-      addCyl(cellGroup, 0.032, 0.032, 2.08, 16, bedX + px, 1.04, bedZ + pz, darkSteelMat, false);
-      addSphere(cellGroup, 0.036, 12, 12, bedX + px, 2.09, bedZ + pz, chromeMat);
-    });
-    addBox(cellGroup, bedW, 2.05, bedD, bedX, 1.025, bedZ, makeMat(0x000000, 1, 0, { transparent: true, opacity: 0 }), true);
-
-    [0.42, 1.42].forEach((bunkY, tier) => {
-      addBox(cellGroup, bedW, 0.07, bedD, bedX, bunkY, bedZ, darkSteelMat, false);
-      addBox(cellGroup, bedW - 0.08, 0.12, bedD - 0.08, bedX, bunkY + 0.09, bedZ, mattressMat, false);
-      addBox(cellGroup, 0.95, 0.135, bedD - 0.06, bedX + facingDir * 0.35, bunkY + 0.095, bedZ, blanketMat, false);
-      addBox(cellGroup, 0.38, 0.095, 0.58, bedX - facingDir * 0.68, bunkY + 0.18, bedZ, pillowMat, false);
-      if (tier === 1) {
-        addCyl(cellGroup, 0.016, 0.016, bedW - 0.16, 14, bedX, bunkY + 0.34, bedZ + bedD / 2, darkSteelMat, false).rotation.z = Math.PI / 2;
-      }
-    });
-
-    const ladX = bedX + facingDir * 0.65;
-    const ladZ = bedZ + bedD / 2 + 0.04;
-    addCyl(cellGroup, 0.02, 0.02, 1.75, 14, ladX - 0.16, 0.88, ladZ, chromeMat, false);
-    addCyl(cellGroup, 0.02, 0.02, 1.75, 14, ladX + 0.16, 0.88, ladZ, chromeMat, false);
-    for (let r = 0; r < 5; r++) {
-      addCyl(cellGroup, 0.015, 0.015, 0.32, 12, ladX, 0.32 + r * 0.32, ladZ, chromeMat, false).rotation.z = Math.PI / 2;
-    }
-
-    // High-Poly Stainless Steel Toilet & Integrated Sink Unit (South-Back Corner)
-    const unitX = backX + facingDir * 0.42;
-    const unitZ = zCenter + 1.25;
-    addBox(cellGroup, 0.56, 0.88, 0.52, unitX, 0.44, unitZ, chromeMat, true);
-    const bowlX = unitX + facingDir * 0.42;
-    addCyl(cellGroup, 0.21, 0.16, 0.42, 24, bowlX, 0.21, unitZ, chromeMat, false);
-    addTorus(cellGroup, 0.18, 0.032, 14, 28, bowlX, 0.42, unitZ, Math.PI / 2, 0, 0, chromeMat);
-    const waterDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.15, 24),
-      makeMat(0x0ea5e9, 0.1, 0.1, { transparent: true, opacity: 0.78 })
-    );
-    waterDisc.rotation.x = -Math.PI / 2;
-    waterDisc.position.set(bowlX, 0.35, unitZ);
-    cellGroup.add(waterDisc);
-    addCyl(cellGroup, 0.19, 0.14, 0.12, 24, unitX, 0.90, unitZ, makeMat(0x64748b, 0.25, 0.9), false);
-    addCyl(cellGroup, 0.018, 0.018, 0.18, 14, unitX - facingDir * 0.16, 0.98, unitZ, chromeMat, false);
-
-    // Overhead Recessed Fluorescent Fixture with Cage
-    addBox(
-      cellGroup,
-      0.38,
-      0.06,
-      1.15,
-      xCenter,
-      cellH - 0.14,
-      zCenter,
-      makeMat(0xe0f2fe, 0.2, 0.1, { emissive: new THREE.Color(0xbae6fd), emissiveIntensity: 0.85 }),
-      false
-    );
-
-    // High-Poly Sliding Steel Barred Door with Reinforced Cross-Rails & Lock Cylinder
-    const doorGroup = new THREE.Group();
-    doorGroup.position.set(frontX, 0, zCenter);
-    cellGroup.add(doorGroup);
-
-    addBox(doorGroup, 0.09, 0.09, 1.48, 0, 2.42, 0, darkSteelMat, false);
-    addBox(doorGroup, 0.09, 0.07, 1.48, 0, 1.24, 0, darkSteelMat, false);
-    addBox(doorGroup, 0.09, 0.09, 1.48, 0, 0.06, 0, darkSteelMat, false);
-    addBox(doorGroup, 0.11, 0.24, 0.16, 0, 1.15, 0.64, trimMat, false);
-    for (let b = -3; b <= 3; b++) {
-      addCyl(doorGroup, 0.023, 0.023, 2.36, 16, 0, 1.24, b * 0.2, chromeMat, false);
-    }
-
-    const doorColliderProxy = addBox(
-      cellGroup,
-      0.16,
-      2.42,
-      1.46,
-      frontX,
-      1.21,
-      zCenter,
-      makeMat(0x000000, 1, 0, { transparent: true, opacity: 0 }),
-      true
-    );
-
-    const doorState = {
-      group: doorGroup,
-      colliderMesh: doorColliderProxy,
-      closedZ: zCenter,
-      openZ: zCenter + 1.32,
-      isOpen: false,
-      toggle() {
-        this.isOpen = !this.isOpen;
-        if (typeof window.showStatusToast === "function") {
-          window.showStatusToast(
-            `Cell D-${String(cellNum).padStart(2, "0")} ${this.isOpen ? "Unlocked & Opened" : "Closed"}`,
-            "#38bdf8"
-          );
-        }
-      }
-    };
-
-    doorGroup.traverse((child) => {
-      if (child.isMesh) child.userData.onInteract = () => doorState.toggle();
-    });
-    doorColliderProxy.userData.onInteract = () => doorState.toggle();
-    interactiveDoors.push(doorState);
-
-    const npcCount = cellNum === 1 ? 1 : 2;
-    for (let n = 0; n < npcCount; n++) {
-      if (typeof window.spawnNPC === "function") {
-        const spawnX = xCenter + (n === 0 ? 0.45 : -0.35);
-        const spawnZ = zCenter + (n === 0 ? 0.35 : -0.25);
-        const idNum = 1000 + cellNum * 10 + n;
-        window.spawnNPC("classD", spawnX, 0, spawnZ, {
-          name: `D-${idNum}`,
-          objective: n % 2 === 0 ? "check_cell_door" : "socialize_commons"
-        });
-      }
-    }
-  }
-
-  /* ==========================================================================
-     HIGH-POLY BASKETBALL HOOP STANCHION
-     ========================================================================== */
-  function buildHoop(parent, x, z, rotY) {
+  function buildHighPolyHoop(parent, x, z, facingSign) {
     const hoop = new THREE.Group();
     hoop.position.set(x, 0, z);
-    hoop.rotation.y = rotY;
-    parent.add(hoop);
 
-    const poleMat = makeMat(0x1e293b, 0.35, 0.85);
-    const padMat = makeMat(0xea580c, 0.75, 0.1);
-    const glassMat = makeMat(0xe0f2fe, 0.08, 0.1, { transparent: true, opacity: 0.42 });
-    const rimMat = makeMat(0xf97316, 0.28, 0.78);
-    const netMat = makeMat(0xf8fafc, 0.85, 0.05, { wireframe: true });
+    addBox(hoop, 0.85, 0.65, 0.85, 0, 0.325, 0, MAT.darkTrim, true);
+    addBox(hoop, 0.26, 3.35, 0.26, 0, 1.675, 0, MAT.darkSteel, true);
 
-    // Heavy Weighted Base, Front Bumper Pad & Cylindrical Stanchion
-    addBox(hoop, 0.82, 0.35, 1.15, 0, 0.175, -0.68, poleMat, true);
-    addBox(hoop, 0.76, 1.35, 0.76, 0, 0.675, -0.55, padMat, true);
-    addCyl(hoop, 0.11, 0.13, 3.45, 24, 0, 1.725, -0.55, poleMat, true);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 0.16), MAT.darkSteel);
+    arm.position.set(facingSign * 0.52, 3.18, 0);
+    arm.castShadow = true;
+    hoop.add(arm);
 
-    // Dual Gusseted Extension Arms
-    addBox(hoop, 0.14, 0.14, 0.85, 0, 3.25, -0.15, poleMat, false);
-    const brace = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.75, 14), poleMat);
-    brace.position.set(0, 2.95, -0.22);
-    brace.rotation.x = 0.72;
-    hoop.add(brace);
+    const boardX = facingSign * 1.05;
+    addBox(hoop, 0.06, 1.08, 1.82, boardX, 3.35, 0, MAT.glass, true);
+    addBox(hoop, 0.08, 0.06, 1.86, boardX, 3.90, 0, MAT.chrome, false);
+    addBox(hoop, 0.08, 0.06, 1.86, boardX, 2.80, 0, MAT.chrome, false);
 
-    // Tempered Glass Backboard + Steel Perimeter Frame + White Shooter Square
-    addBox(hoop, 1.82, 1.08, 0.06, 0, 3.35, 0.25, glassMat, true);
-    addBox(hoop, 1.88, 0.06, 0.09, 0, 3.89, 0.25, poleMat, false);
-    addBox(hoop, 1.88, 0.06, 0.09, 0, 2.81, 0.25, poleMat, false);
-    addBox(hoop, 0.06, 1.12, 0.09, -0.91, 3.35, 0.25, poleMat, false);
-    addBox(hoop, 0.06, 1.12, 0.09, 0.91, 3.35, 0.25, poleMat, false);
-    addBox(hoop, 0.58, 0.04, 0.07, 0, 3.45, 0.25, makeMat(0xffffff, 0.4, 0.1), false);
-    addBox(hoop, 0.58, 0.04, 0.07, 0, 3.08, 0.25, makeMat(0xffffff, 0.4, 0.1), false);
+    const rimX = boardX + facingSign * 0.31;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.022, 16, 28), MAT.rimOrange);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(rimX, 3.05, 0);
+    rim.castShadow = true;
+    hoop.add(rim);
 
-    // Breakaway Rim Bracket, High-Seg Torus Rim & Woven Net
-    addBox(hoop, 0.16, 0.14, 0.12, 0, 3.04, 0.31, rimMat, false);
-    addTorus(hoop, 0.24, 0.022, 16, 36, 0, 3.05, 0.54, Math.PI / 2, 0, 0, rimMat);
-
-    const net = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.15, 0.42, 24, 4, true), netMat);
-    net.position.set(0, 2.83, 0.54);
+    const net = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.23, 0.14, 0.44, 18, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc, wireframe: true })
+    );
+    net.position.set(rimX, 2.82, 0);
     hoop.add(net);
+
+    parent.add(hoop);
   }
 
-  /* ==========================================================================
-     MAIN CDCZ INITIALIZER
-     ========================================================================== */
-  window.init_CDCZ = function (mapContainer, scene) {
-    interactiveDoors.length = 0;
-    cdczGuards.length = 0;
-    blastDoorOpen = false;
+  function updateScoreboard() {
+    if (!scoreboardSprite) return;
+    const canvas = scoreboardSprite.material.map.image;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#020617";
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = "#f97316";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(6, 6, 500, 180);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 26px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("CDCZ REC COURT", 256, 44);
+    ctx.fillStyle = "#f97316";
+    ctx.font = "bold 68px monospace";
+    ctx.fillText(`${courtScore.home}  -  ${courtScore.away}`, 256, 128);
+    ctx.fillStyle = "#64748b";
+    ctx.font = "18px monospace";
+    ctx.fillText("[E] PICK UP BALL  |  [CLICK / E] SHOOT", 256, 168);
+    scoreboardSprite.material.map.needsUpdate = true;
+  }
+
+  function toggleSitOnChair(chairX, chairZ, rotY) {
+    if (sittingState) {
+      if (typeof window.setPlayerPosition === "function") {
+        window.setPlayerPosition(sittingState.exitX, 0, sittingState.exitZ);
+      }
+      sittingState = null;
+      return;
+    }
+    sittingState = {
+      seatX: chairX,
+      seatZ: chairZ,
+      exitX: chairX - Math.sin(rotY) * 0.72,
+      exitZ: chairZ - Math.cos(rotY) * 0.72
+    };
+    if (typeof window.setPlayerPosition === "function") {
+      window.setPlayerPosition(chairX, -0.46, chairZ);
+    }
+  }
+
+  // =========================================================
+  // MAIN CDCZ BUILDER
+  // =========================================================
+  window.init_CDCZ = function (mapContainer, sceneRef) {
+    if (!mapContainer) return;
+
     yellowLineBreached = false;
-    playerHoldingBall = false;
-    activeSeat = null;
+    cdczGuards = [];
+    cdczDoors = [];
+    sittingState = null;
+    basketballHeld = false;
     courtScore = { home: 0, away: 0 };
 
-    const floorMat = makeMat(0x333a45, 0.78, 0.12);
-    const wallMat = makeMat(0x475569, 0.82, 0.1);
-    const darkSteelMat = makeMat(0x1e293b, 0.4, 0.85);
-    const hazardMat = makeMat(0xfacc15, 0.5, 0.2);
-    const chromeMat = makeMat(0xcbd5e1, 0.25, 0.9);
-    const woodFloorMat = makeMat(0xb45309, 0.42, 0.08);
-    const pipeBlueMat = makeMat(0x0284c7, 0.35, 0.7);
-    const pipeOrangeMat = makeMat(0xea580c, 0.35, 0.7);
+    // ---------------------------------------------------------
+    // 0. ENABLE LIVE SOFT SHADOWS ON RENDERER & SCENE
+    // ---------------------------------------------------------
+    if (typeof renderer !== "undefined" && renderer.shadowMap) {
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.autoUpdate = true;
+      renderer.shadowMap.needsUpdate = true;
+    }
 
-    // ========================================================================
-    // 1. MAIN CELL BLOCK & CENTRAL COMMONS SHELL
-    // ========================================================================
-    addBox(mapContainer, 28.0, 0.3, 30.0, 0, -0.15, -9.0, floorMat, true);
-    addBox(mapContainer, 28.0, 0.3, 30.0, 0, 4.35, -9.0, darkSteelMat, false);
-    addBox(mapContainer, 0.4, 4.4, 30.0, -14.0, 2.2, -9.0, wallMat, true);
-    addBox(mapContainer, 0.4, 4.4, 30.0, 14.0, 2.2, -9.0, wallMat, true);
-    addBox(mapContainer, 28.4, 4.4, 0.4, 0, 2.2, -24.0, wallMat, true);
+    if (sceneRef) {
+      // Lower flat ambient fill so soft shadows have clear, deep contrast
+      sceneRef.traverse((obj) => {
+        if (obj.isAmbientLight || obj.isHemisphereLight) {
+          obj.intensity = Math.min(obj.intensity, 0.28);
+        }
+      });
 
-    // ========================================================================
-    // 2. 12-CELL BLOCK (6 West Cells, 6 East Cells)
-    // ========================================================================
-    const cellZCoords = [2.0, -2.0, -6.0, -10.0, -14.0, -17.8];
+      // Configure main overhead directional light to cast soft shadows across CDCZ
+      const sunShadowLight = new THREE.DirectionalLight(0xf1f5f9, 1.15);
+      sunShadowLight.position.set(14, 28, 12);
+      sunShadowLight.castShadow = true;
+      sunShadowLight.shadow.mapSize.set(2048, 2048);
+      sunShadowLight.shadow.radius = 2.5;
+      sunShadowLight.shadow.bias = -0.0005;
+      sunShadowLight.shadow.normalBias = 0.035;
+      sunShadowLight.shadow.camera.near = 1;
+      sunShadowLight.shadow.camera.far = 95;
+      sunShadowLight.shadow.camera.left = -42;
+      sunShadowLight.shadow.camera.right = 42;
+      sunShadowLight.shadow.camera.top = 42;
+      sunShadowLight.shadow.camera.bottom = -42;
+      sunShadowLight.shadow.camera.updateProjectionMatrix();
+      mapContainer.add(sunShadowLight);
+    }
+
+    // ---------------------------------------------------------
+    // 1. CELL BLOCK & CENTRAL COMMONS FLOOR / CEILING / WALLS
+    // ---------------------------------------------------------
+    addBox(mapContainer, 24.4, 0.4, 42.0, 0, -0.2, -3.0, MAT.concreteFloor, true, false);
+    addBox(mapContainer, 14.0, 0.04, 36.0, 0, 0.02, -3.0, MAT.atriumTile, false, false);
+
+    // Central Commons inlaid lounge carpet
+    addBox(mapContainer, 7.6, 0.05, 16.5, 0, 0.035, -5.0, MAT.commonsCarpet, false, false);
+
+    // Ceiling (castShadow = false so overhead directional light casts crisp shadows inside!)
+    addBox(mapContainer, 24.4, 0.4, 42.0, 0, 4.4, -3.0, MAT.concreteWall, true, false);
+
+    // Outer perimeter walls
+    addBox(mapContainer, 0.5, 4.4, 42.0, -12.2, 2.2, -3.0, MAT.concreteWall, true);
+    addBox(mapContainer, 0.5, 4.4, 24.0, 12.2, 2.2, -12.0, MAT.concreteWall, true);
+    addBox(mapContainer, 0.5, 4.4, 6.0, 12.2, 2.2, 15.0, MAT.concreteWall, true);
+    addBox(mapContainer, 24.4, 4.4, 0.5, 0, 2.2, 18.0, MAT.concreteWall, true);
+
+    // Industrial ceiling beams, coolant pipes & CCTV cameras
+    for (let z = -20; z <= 14; z += 4) {
+      addBox(mapContainer, 23.6, 0.28, 0.34, 0, 4.06, z, MAT.darkTrim, false, true);
+      addBox(mapContainer, 3.2, 0.08, 0.36, 0, 4.18, z, MAT.emissiveTube, false, false);
+    }
+    [-5.8, 5.8].forEach((px) => {
+      addCyl(mapContainer, 0.11, 0.11, 40.0, 16, px, 3.85, -3.0, MAT.steel, false, true).rotation.x = Math.PI / 2;
+    });
+
+    buildSecurityCamera(mapContainer, -6.8, 3.65, -17.5, Math.PI * 0.25);
+    buildSecurityCamera(mapContainer, 6.8, 3.65, -17.5, -Math.PI * 0.25);
+    buildSecurityCamera(mapContainer, -6.8, 3.65, 5.5, Math.PI * 0.75);
+    buildSecurityCamera(mapContainer, 6.8, 3.65, 5.5, -Math.PI * 0.75);
+
+    // ---------------------------------------------------------
+    // 2. 12 CONTAINMENT CELLS (6 West, 6 East)
+    // ---------------------------------------------------------
+    const cellZCoords = [2.0, -1.7, -5.4, -9.1, -12.8, -16.5];
     for (let i = 0; i < 6; i++) {
-      buildHighPolyCell(mapContainer, i + 1, -11.7, cellZCoords[i], 1);
-      buildHighPolyCell(mapContainer, i + 7, 11.7, cellZCoords[i], -1);
+      buildHighPolyCell(mapContainer, i + 1, -9.8, cellZCoords[i], "west", false);
+      buildHighPolyCell(mapContainer, i + 7, 9.8, cellZCoords[i], "east", false);
     }
 
-    // ========================================================================
-    // 3. CENTRAL COMMONS LOUNGE (High-Poly Sofas, Coffee Tables, Structural Pillars)
-    // ========================================================================
-    addBox(mapContainer, 11.5, 0.02, 16.0, 0, 0.01, -6.0, makeMat(0x27303f, 0.7, 0.2), false);
-
-    // Fluted/Chamfered Structural I-Beam Columns with Hazard Plinths
-    [
-      [-5.2, -13.5], [5.2, -13.5],
-      [-5.2, -6.0],  [5.2, -6.0],
-      [-5.2, 1.5],   [5.2, 1.5]
-    ].forEach(([px, pz]) => {
-      addBox(mapContainer, 0.65, 4.3, 0.65, px, 2.15, pz, darkSteelMat, true);
-      addBox(mapContainer, 0.76, 0.32, 0.76, px, 0.16, pz, hazardMat, false);
-      addBox(mapContainer, 0.78, 0.18, 0.78, px, 4.18, pz, chromeMat, false);
+    // ---------------------------------------------------------
+    // 3. CENTRAL COMMONS LOUNGE (Sofas, Glass Tables, Pillars)
+    // ---------------------------------------------------------
+    const commonsPillars = [
+      [-3.9, -12.5],
+      [3.9, -12.5],
+      [-3.9, 2.5],
+      [3.9, 2.5]
+    ];
+    commonsPillars.forEach(([px, pz]) => {
+      addBox(mapContainer, 0.62, 4.2, 0.62, px, 2.1, pz, MAT.darkSteel, true, true);
+      addBox(mapContainer, 0.68, 0.24, 0.68, px, 0.14, pz, MAT.hazardYellow, false, false);
     });
 
-    // High-Poly Plush Lounge Sofas + Glass-Topped Coffee Tables in Commons
-    buildHighPolyLoungeSofa(mapContainer, -2.8, -9.5, Math.PI / 2, 0, -9.5);
-    buildHighPolyLoungeSofa(mapContainer, 2.8, -9.5, -Math.PI / 2, 0, -9.5);
-    buildHighPolyLoungeSofa(mapContainer, -2.8, -2.5, Math.PI / 2, 0, -2.5);
-    buildHighPolyLoungeSofa(mapContainer, 2.8, -2.5, -Math.PI / 2, 0, -2.5);
+    buildHighPolyLoungeSofa(mapContainer, -2.1, -9.2, Math.PI / 2);
+    buildHighPolyLoungeSofa(mapContainer, 2.1, -9.2, -Math.PI / 2);
+    buildHighPolyCoffeeTable(mapContainer, 0, -9.2);
 
-    [-9.5, -2.5].forEach((cz) => {
-      addBox(mapContainer, 1.15, 0.05, 2.1, 0, 0.44, cz, makeMat(0xbae6fd, 0.1, 0.2, { transparent: true, opacity: 0.55 }), true);
-      addCyl(mapContainer, 0.04, 0.04, 0.42, 14, -0.45, 0.21, cz - 0.85, chromeMat, false);
-      addCyl(mapContainer, 0.04, 0.04, 0.42, 14, 0.45, 0.21, cz - 0.85, chromeMat, false);
-      addCyl(mapContainer, 0.04, 0.04, 0.42, 14, -0.45, 0.21, cz + 0.85, chromeMat, false);
-      addCyl(mapContainer, 0.04, 0.04, 0.42, 14, 0.45, 0.21, cz + 0.85, chromeMat, false);
+    buildHighPolyLoungeSofa(mapContainer, -2.1, -1.5, Math.PI / 2);
+    buildHighPolyLoungeSofa(mapContainer, 2.1, -1.5, -Math.PI / 2);
+    buildHighPolyCoffeeTable(mapContainer, 0, -1.5);
+
+    // ---------------------------------------------------------
+    // 4. CAFETERIA & DINING TABLES (South Wing Z = +6 to +17.5)
+    // ---------------------------------------------------------
+    addBox(mapContainer, 10.5, 1.05, 1.15, -5.2, 0.525, 16.4, MAT.steel, true, true);
+    addBox(mapContainer, 10.6, 0.08, 1.25, -5.2, 1.08, 16.4, MAT.chrome, false, true);
+    const sneezeGuard = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.55, 0.05), MAT.glass);
+    sneezeGuard.position.set(-5.2, 1.48, 15.95);
+    sneezeGuard.rotation.x = 0.22;
+    mapContainer.add(sneezeGuard);
+
+    [-7.8, -5.2, -2.6].forEach((dx) => {
+      addBox(mapContainer, 0.55, 0.68, 0.48, dx, 1.42, 16.55, MAT.darkSteel, false, true);
     });
 
-    // ========================================================================
-    // 4. YELLOW SECURITY LINE & HEAVY PNEUMATIC BLAST DOORS TO SECTOR 1
-    // ========================================================================
-    yellowLineMesh = addBox(
-      mapContainer,
-      19.0,
-      0.03,
-      0.32,
-      0,
-      0.015,
-      YELLOW_LINE_Z,
-      makeMat(0xfacc15, 0.4, 0.2, { emissive: new THREE.Color(0xfacc15), emissiveIntensity: 0.35 }),
-      false
-    );
-
-    alarmBeaconLight = new THREE.PointLight(0xff2200, 0, 18);
-    alarmBeaconLight.position.set(0, 3.6, -21.0);
-    mapContainer.add(alarmBeaconLight);
-
-    // Reinforced Bulkhead Frame & Hydraulic Actuators
-    addBox(mapContainer, 4.2, 4.3, 0.65, -4.1, 2.15, -23.4, darkSteelMat, true);
-    addBox(mapContainer, 4.2, 4.3, 0.65, 4.1, 2.15, -23.4, darkSteelMat, true);
-    addBox(mapContainer, 4.2, 1.1, 0.72, 0, 3.75, -23.4, darkSteelMat, true);
-    addBox(mapContainer, 4.3, 0.18, 0.76, 0, 3.25, -23.4, hazardMat, false);
-
-    // High-Poly Blast Door Leaves with Embossed Armor Plates & Hydraulic Pistons
-    blastDoorLeft = addBox(mapContainer, 2.05, 3.2, 0.36, -1.02, 1.6, -23.4, makeMat(0x334155, 0.35, 0.85), true);
-    addBox(blastDoorLeft, 1.65, 1.15, 0.42, 0, 0.65, 0, darkSteelMat, false);
-    addBox(blastDoorLeft, 1.65, 1.15, 0.42, 0, -0.65, 0, darkSteelMat, false);
-    addBox(blastDoorLeft, 0.14, 3.1, 0.44, 0.92, 0, 0, hazardMat, false);
-
-    blastDoorRight = addBox(mapContainer, 2.05, 3.2, 0.36, 1.02, 1.6, -23.4, makeMat(0x334155, 0.35, 0.85), true);
-    addBox(blastDoorRight, 1.65, 1.15, 0.42, 0, 0.65, 0, darkSteelMat, false);
-    addBox(blastDoorRight, 1.65, 1.15, 0.42, 0, -0.65, 0, darkSteelMat, false);
-    addBox(blastDoorRight, 0.14, 3.1, 0.44, -0.92, 0, 0, hazardMat, false);
-
-    // Keycard Reader Pedestal with Angled Scanner Head
-    const pedestal = addBox(mapContainer, 0.36, 1.25, 0.36, 2.45, 0.625, -22.6, darkSteelMat, true);
-    addBox(mapContainer, 0.44, 0.08, 0.44, 2.45, 0.04, -22.6, chromeMat, false);
-    const readerScreen = addBox(
-      mapContainer,
-      0.24,
-      0.32,
-      0.08,
-      2.45,
-      1.15,
-      -22.38,
-      makeMat(0x0284c7, 0.2, 0.2, { emissive: new THREE.Color(0x0ea5e9), emissiveIntensity: 0.9 }),
-      false
-    );
-
-    const handleSector1Door = () => {
-      const hasClearance =
-        typeof hotbar_items !== "undefined" &&
-        hotbar_items.some((it) =>
-          ["level2card", "level3card", "level4card", "level5card", "level6card", "OmniCard"].includes(it)
-        );
-      if (!hasClearance && Player === "classD") {
-        if (typeof window.showStatusToast === "function") {
-          window.showStatusToast("ACCESS DENIED: Level 2+ Keycard required in hotbar!", "#ef4444");
-        }
-        return;
-      }
-      blastDoorOpen = true;
-      if (typeof window.showStatusToast === "function") {
-        window.showStatusToast("ACCESS GRANTED: Opening Blast Doors to Sector 1...", "#22c55e");
-      }
-      setTimeout(() => {
-        if (typeof window.SwitchSector === "function") {
-          window.SwitchSector("Sector1", 0, 0, 0, 0);
-        }
-      }, 1100);
-    };
-    pedestal.userData.onInteract = handleSector1Door;
-    readerScreen.userData.onInteract = handleSector1Door;
-
-    // ========================================================================
-    // 5. CAFE & DINING HALL WING (High-Poly Dining Chairs, Tables, Beverage Bar)
-    // ========================================================================
-    addBox(mapContainer, 28.0, 0.3, 13.0, 0, -0.15, 12.5, floorMat, true);
-    addBox(mapContainer, 28.0, 0.3, 13.0, 0, 4.35, 12.5, darkSteelMat, false);
-    addBox(mapContainer, 0.4, 4.4, 13.0, -14.0, 2.2, 12.5, wallMat, true);
-    addBox(mapContainer, 28.4, 4.4, 0.4, 0, 2.2, 19.0, wallMat, true);
-    addBox(mapContainer, 0.4, 4.4, 3.5, 14.0, 2.2, 7.75, wallMat, true);
-    addBox(mapContainer, 0.4, 4.4, 3.5, 14.0, 2.2, 17.25, wallMat, true);
-
-    // Stainless Steel Kitchen Counter, Curved Sneeze Guard & Coffee/Soda Dispensers
-    addBox(mapContainer, 1.45, 1.05, 8.8, -11.6, 0.525, 12.5, chromeMat, true);
-    addBox(mapContainer, 1.52, 0.06, 8.9, -11.6, 1.06, 12.5, darkSteelMat, false);
-    addBox(
-      mapContainer,
-      0.06,
-      0.55,
-      8.6,
-      -10.92,
-      1.34,
-      12.5,
-      makeMat(0xbae6fd, 0.08, 0.1, { transparent: true, opacity: 0.42 }),
-      false
-    );
-    // Twin Stainless Beverage Dispensers & Menu Board
-    [-11.6, -11.6].forEach((bx, idx) => {
-      const bz = idx === 0 ? 8.8 : 16.2;
-      addBox(mapContainer, 0.52, 0.65, 0.48, bx, 1.40, bz, darkSteelMat, false);
-      addCyl(mapContainer, 0.12, 0.12, 0.38, 18, bx + 0.12, 1.52, bz, makeMat(0xf97316, 0.2, 0.1, { transparent: true, opacity: 0.8 }), false);
-    });
-    addBox(mapContainer, 0.12, 1.15, 4.4, -13.75, 2.65, 12.5, makeMat(0x0f172a, 0.3, 0.5), false);
-
-    if (typeof window.summonItem === "function") {
-      window.summonItem("pizza", -11.4, 1.12, 10.2);
-      window.summonItem("water", -11.4, 1.12, 11.8);
-      window.summonItem("MRE", -11.4, 1.12, 13.6);
-      window.summonItem("coffee-beans", -11.4, 1.12, 15.1);
-    }
-
-    // 6 High-Poly Dining Tables + 24 Individual High-Poly Ergonomic Dining Chairs!
     const tableCoords = [
-      [-5.2, 9.5],  [2.5, 9.5],
-      [-5.2, 13.0], [2.5, 13.0],
-      [-5.2, 16.5], [2.5, 16.5]
+      [-6.5, 8.2],
+      [0.0, 8.2],
+      [6.5, 8.2],
+      [-6.5, 12.2],
+      [0.0, 12.2],
+      [6.5, 12.2]
     ];
     tableCoords.forEach(([tx, tz]) => {
-      // Beveled Tabletop, Steel Apron, Dual Pedestal Columns & Circular Base Plates
-      addBox(mapContainer, 3.2, 0.07, 1.12, tx, 0.78, tz, chromeMat, true);
-      addBox(mapContainer, 3.0, 0.06, 0.96, tx, 0.73, tz, darkSteelMat, false);
-      [-1.05, 1.05].forEach((ox) => {
-        addCyl(mapContainer, 0.065, 0.065, 0.72, 18, tx + ox, 0.37, tz, darkSteelMat, false);
-        addCyl(mapContainer, 0.26, 0.28, 0.035, 22, tx + ox, 0.018, tz, chromeMat, false);
-      });
-
-      // 4 High-Poly Ergonomic Chairs per Table (2 North facing South, 2 South facing North)
-      [-0.82, 0.82].forEach((cxOffset) => {
-        buildHighPolyDiningChair(mapContainer, tx + cxOffset, tz - 0.86, 0, tx + cxOffset, tz);
-        buildHighPolyDiningChair(mapContainer, tx + cxOffset, tz + 0.86, Math.PI, tx + cxOffset, tz);
-      });
-
-      // Detailed Food Trays, Bowls, Cups & Napkin Dispenser on Table
-      addBox(mapContainer, 0.44, 0.025, 0.32, tx - 0.82, 0.828, tz - 0.22, makeMat(0x334155, 0.5, 0.2), false);
-      addCyl(mapContainer, 0.09, 0.06, 0.04, 18, tx - 0.86, 0.855, tz - 0.22, makeMat(0xf8fafc, 0.3, 0.1), false);
-      addCyl(mapContainer, 0.038, 0.03, 0.11, 16, tx - 0.68, 0.88, tz - 0.26, makeMat(0x38bdf8, 0.2, 0.1), false);
-
-      addBox(mapContainer, 0.44, 0.025, 0.32, tx + 0.82, 0.828, tz + 0.22, makeMat(0x334155, 0.5, 0.2), false);
-      addCyl(mapContainer, 0.09, 0.06, 0.04, 18, tx + 0.86, 0.855, tz + 0.22, makeMat(0xf8fafc, 0.3, 0.1), false);
-      addBox(mapContainer, 0.12, 0.14, 0.09, tx, 0.885, tz, chromeMat, false);
+      buildHighPolyDiningTable(mapContainer, tx, tz);
     });
 
-    // ========================================================================
-    // 6. INDOOR BASKETBALL COURT + BLEACHERS (East of Cafe)
-    // ========================================================================
-    const courtCenterX = 26.0;
-    const courtCenterZ = 12.5;
-    addBox(mapContainer, 24.0, 0.3, 19.0, courtCenterX, -0.15, courtCenterZ, woodFloorMat, true);
-    addBox(mapContainer, 24.0, 0.3, 19.0, courtCenterX, 5.6, courtCenterZ, darkSteelMat, false);
+    // ---------------------------------------------------------
+    // 5. PLAYABLE INDOOR BASKETBALL COURT (East Wing)
+    // ---------------------------------------------------------
+    const courtCenterX = 24.4;
+    const courtCenterZ = 6.0;
 
-    addBox(mapContainer, 0.4, 5.6, 19.0, 38.0, 2.8, courtCenterZ, wallMat, true);
-    addBox(mapContainer, 24.0, 5.6, 0.4, courtCenterX, 2.8, 3.0, wallMat, true);
-    addBox(mapContainer, 24.0, 5.6, 0.4, courtCenterX, 2.8, 22.0, wallMat, true);
-    addBox(mapContainer, 0.4, 5.6, 3.0, 14.0, 2.8, 4.5, wallMat, true);
-    addBox(mapContainer, 0.4, 5.6, 3.0, 14.0, 2.8, 20.5, wallMat, true);
+    addBox(mapContainer, 24.0, 0.4, 15.0, courtCenterX, -0.2, courtCenterZ, MAT.courtWood, true, false);
+    addBox(mapContainer, 24.0, 0.4, 15.0, courtCenterX, 5.2, courtCenterZ, MAT.concreteWall, true, false);
+    addBox(mapContainer, 24.0, 5.2, 0.5, courtCenterX, 2.6, courtCenterZ - 7.5, MAT.concreteWall, true);
+    addBox(mapContainer, 24.0, 5.2, 0.5, courtCenterX, 2.6, courtCenterZ + 7.5, MAT.concreteWall, true);
+    addBox(mapContainer, 0.5, 5.2, 15.0, courtCenterX + 12.0, 2.6, courtCenterZ, MAT.concreteWall, true);
 
-    // Court Lines & Center Ring
-    const lineMat = makeMat(0xf8fafc, 0.5, 0.05);
-    addBox(mapContainer, 0.12, 0.015, 16.0, courtCenterX, 0.01, courtCenterZ, lineMat, false);
-    const centerRing = new THREE.Mesh(new THREE.RingGeometry(1.75, 1.88, 48), lineMat);
-    centerRing.rotation.x = -Math.PI / 2;
-    centerRing.position.set(courtCenterX, 0.012, courtCenterZ);
-    mapContainer.add(centerRing);
+    // Court markings
+    addBox(mapContainer, 21.0, 0.02, 0.12, courtCenterX, 0.015, courtCenterZ - 6.0, MAT.courtLine, false, false);
+    addBox(mapContainer, 21.0, 0.02, 0.12, courtCenterX, 0.015, courtCenterZ + 6.0, MAT.courtLine, false, false);
+    addBox(mapContainer, 0.12, 0.02, 12.0, courtCenterX, 0.015, courtCenterZ, MAT.courtLine, false, false);
+    addBox(mapContainer, 4.2, 0.02, 3.6, courtCenterX - 8.4, 0.015, courtCenterZ, MAT.courtPaint, false, false);
+    addBox(mapContainer, 4.2, 0.02, 3.6, courtCenterX + 8.4, 0.015, courtCenterZ, MAT.courtPaint, false, false);
 
-    // 3-Tier Spectator Bleachers along South Gym Wall (Interactive Sitting)
+    // 3-tier spectator bleachers along South gym wall
     for (let tier = 0; tier < 3; tier++) {
-      const bz = 20.2 + tier * 0.48;
-      const by = 0.42 + tier * 0.38;
-      const plank = addBox(mapContainer, 9.5, 0.08, 0.42, courtCenterX, by, bz, makeMat(0xea580c, 0.5, 0.15), true);
-      plank.userData.onInteract = () => sitOnChair(courtCenterX, by - 0.72, bz, courtCenterX, courtCenterZ);
-    }
-
-    buildHoop(mapContainer, 15.6, courtCenterZ, Math.PI / 2);
-    buildHoop(mapContainer, 36.4, courtCenterZ, -Math.PI / 2);
-
-    scoreboardCanvas = document.createElement("canvas");
-    scoreboardCanvas.width = 256;
-    scoreboardCanvas.height = 128;
-    scoreboardTex = new THREE.CanvasTexture(scoreboardCanvas);
-    updateScoreboard();
-    const sbMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 1.6, 0.18),
-      makeMat(0xffffff, 0.3, 0.2, { map: scoreboardTex })
-    );
-    sbMesh.position.set(courtCenterX, 3.9, 3.22);
-    mapContainer.add(sbMesh);
-
-    basketballMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.13, 32, 32),
-      makeMat(0xea580c, 0.65, 0.05)
-    );
-    basketballMesh.position.set(courtCenterX, 0.13, courtCenterZ);
-    basketballMesh.castShadow = true;
-    mapContainer.add(basketballMesh);
-
-    basketballMesh.userData.onInteract = () => {
-      if (!playerHoldingBall) {
-        playerHoldingBall = true;
-        basketballVel.set(0, 0, 0);
-        if (typeof window.showStatusToast === "function") {
-          window.showStatusToast("Picked up Basketball! Press [E] again to shoot!", "#f97316");
-        }
-      } else {
-        playerHoldingBall = false;
-        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));
-        basketballVel.set(fwd.x * 8.2, 6.4, fwd.z * 8.2);
-      }
-    };
-
-    // ========================================================================
-    // 7. OVERHEAD PIPING, SECURITY CAMERAS, LIGHTING & 7 FACILITY GUARDS
-    // ========================================================================
-    // Industrial Coolant Pipes running the length of the facility ceiling
-    [-7.8, 7.8].forEach((px, idx) => {
-      const pipe = addCyl(mapContainer, 0.11, 0.11, 41.0, 20, px, 4.02, -2.5, idx === 0 ? pipeBlueMat : pipeOrangeMat, false);
-      pipe.rotation.x = Math.PI / 2;
-    });
-
-    // Corner CCTV Cameras
-    buildSecurityCamera(mapContainer, -13.6, 3.65, -22.5, Math.PI * 0.25);
-    buildSecurityCamera(mapContainer, 13.6, 3.65, -22.5, -Math.PI * 0.25);
-    buildSecurityCamera(mapContainer, -13.6, 3.65, 18.2, Math.PI * 0.75);
-    buildSecurityCamera(mapContainer, 37.6, 4.6, 3.4, -Math.PI * 0.25);
-
-    for (let z = -20; z <= 16; z += 6) {
       addBox(
         mapContainer,
-        2.2,
-        0.08,
-        0.45,
-        0,
-        4.12,
-        z,
-        makeMat(0xf8fafc, 0.2, 0.1, { emissive: new THREE.Color(0xe2e8f0), emissiveIntensity: 0.75 }),
-        false
+        12.0,
+        0.35 + tier * 0.35,
+        0.55,
+        courtCenterX,
+        (0.35 + tier * 0.35) / 2,
+        courtCenterZ + 6.85 - tier * 0.52,
+        tier % 2 === 0 ? MAT.steel : MAT.orangeSeat,
+        true
       );
     }
 
-    const guardSpawns = [
-      { x: -3.2, z: -20.5, name: "Guard-01" },
-      { x: 3.2, z: -20.5, name: "Guard-02" },
-      { x: -6.5, z: -11.0, name: "Guard-03" },
-      { x: 6.5, z: -4.0, name: "Guard-04" },
-      { x: 0.0, z: 4.5, name: "Guard-05" },
-      { x: -8.5, z: 12.5, name: "Guard-06" },
-      { x: 10.5, z: 12.5, name: "Guard-07" }
-    ];
-    guardSpawns.forEach((g) => {
-      if (typeof window.spawnNPC === "function") {
-        const npc = window.spawnNPC("guard", g.x, 0, g.z, { name: g.name });
-        cdczGuards.push(npc);
-      }
-    });
+    buildHighPolyHoop(mapContainer, courtCenterX - 10.2, courtCenterZ, 1);
+    buildHighPolyHoop(mapContainer, courtCenterX + 10.2, courtCenterZ, -1);
 
-    // ========================================================================
-    // 8. PER-FRAME CDCZ UPDATE
-    // ========================================================================
+    const sbCanvas = document.createElement("canvas");
+    sbCanvas.width = 512;
+    sbCanvas.height = 192;
+    const sbTex = new THREE.CanvasTexture(sbCanvas);
+    scoreboardSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: sbTex }));
+    scoreboardSprite.scale.set(4.2, 1.58, 1);
+    scoreboardSprite.position.set(courtCenterX, 3.85, courtCenterZ - 7.15);
+    mapContainer.add(scoreboardSprite);
+    updateScoreboard();
+
+    // Interactive Basketball
+    basketballMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.13, 24, 24),
+      new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.65 })
+    );
+    basketballMesh.position.set(courtCenterX, 0.13, courtCenterZ);
+    basketballMesh.castShadow = true;
+    basketballMesh.receiveShadow = true;
+    basketballMesh.userData.onInteract = () => {
+      if (!basketballHeld) {
+        basketballHeld = true;
+        basketballVel.set(0, 0, 0);
+      } else {
+        shootBasketball();
+      }
+    };
+    mapContainer.add(basketballMesh);
+
+    // ---------------------------------------------------------
+    // 6. YELLOW SECURITY LINE & LEVEL 2 BLAST DOOR TO SECTOR 1
+    // ---------------------------------------------------------
+    addBox(mapContainer, 24.4, 4.4, 0.6, 0, 2.2, -24.0, MAT.concreteWall, true);
+    addBox(mapContainer, 7.8, 4.4, 0.7, -8.3, 2.2, -23.6, MAT.concreteWall, true);
+    addBox(mapContainer, 7.8, 4.4, 0.7, 8.3, 2.2, -23.6, MAT.concreteWall, true);
+    addBox(mapContainer, 8.8, 1.2, 0.7, 0, 3.8, -23.6, MAT.concreteWall, true);
+
+    const yellowLineMesh = addBox(mapContainer, 15.6, 0.03, 0.34, 0, 0.025, YELLOW_LINE_Z, MAT.hazardYellow, false, false);
+
+    const leftBlastLeaf = addBox(mapContainer, 2.2, 3.2, 0.36, -1.1, 1.6, -23.5, MAT.blastDoor, true);
+    const rightBlastLeaf = addBox(mapContainer, 2.2, 3.2, 0.36, 1.1, 1.6, -23.5, MAT.blastDoor, true);
+    addBox(mapContainer, 1.9, 0.22, 0.40, -1.1, 1.6, -23.5, MAT.hazardYellow, false, false);
+    addBox(mapContainer, 1.9, 0.22, 0.40, 1.1, 1.6, -23.5, MAT.hazardYellow, false, false);
+
+    let blastDoorOpen = false;
+    const readerPedestal = addBox(mapContainer, 0.34, 1.25, 0.34, 3.1, 0.625, -22.6, MAT.darkTrim, true);
+    const readerScreen = addBox(mapContainer, 0.24, 0.30, 0.06, 3.1, 1.15, -22.42, MAT.hazardYellow, false, false);
+
+    const handleBlastDoorInteract = () => {
+      const heldItem =
+        typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+          ? hotbar_items[item_held]
+          : null;
+      const allOwned = [
+        ...(typeof hotbar_items !== "undefined" ? hotbar_items : []),
+        ...(typeof invetory !== "undefined" ? invetory : [])
+      ];
+      const allowedCards = new Set(["level2card", "level3card", "level4card", "level5card", "level6card", "OmniCard"]);
+      const hasClearance = allowedCards.has(heldItem) || allOwned.some((it) => allowedCards.has(it));
+
+      if (!hasClearance) {
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast("ACCESS DENIED: Level 2+ Keycard required for Sector 1!", "#ef4444");
+        }
+        return;
+      }
+
+      blastDoorOpen = true;
+      readerScreen.material = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast("ACCESS GRANTED: Opening Sector 1 Blast Doors...", "#22c55e");
+      }
+
+      setTimeout(() => {
+        if (typeof window.SwitchSector === "function") {
+          window.SwitchSector("Sector1", 0, 0, 0, 0);
+        } else if (typeof window.switchMap === "function") {
+          window.switchMap("Sector1", 0, 0, 0);
+        }
+      }, 950);
+    };
+
+    readerPedestal.userData.onInteract = handleBlastDoorInteract;
+    readerScreen.userData.onInteract = handleBlastDoorInteract;
+
+    // ---------------------------------------------------------
+    // 7. SPAWN 23 CLASS-D INMATES + 7 FACILITY GUARDS
+    // ---------------------------------------------------------
+    if (typeof window.spawnNPC === "function") {
+      for (let i = 0; i < 6; i++) {
+        const z = cellZCoords[i];
+        if (i > 0) {
+          window.spawnNPC("classD", -9.5, 0, z + 0.55, { name: `D-${1001 + i * 2}` });
+        }
+        window.spawnNPC("classD", -8.8, 0, z + 0.55, { name: `D-${1002 + i * 2}` });
+
+        window.spawnNPC("classD", 9.5, 0, z + 0.55, { name: `D-${2001 + i * 2}` });
+        window.spawnNPC("classD", 8.8, 0, z + 0.55, { name: `D-${2002 + i * 2}` });
+      }
+
+      const guardSpots = [
+        [-2.8, -20.5, "CDCZ-Guard-1"],
+        [2.8, -20.5, "CDCZ-Guard-2"],
+        [-4.8, -11.0, "CDCZ-Guard-3"],
+        [4.8, -4.0, "CDCZ-Guard-4"],
+        [-4.8, 3.0, "CDCZ-Guard-5"],
+        [-3.2, 10.5, "CDCZ-Guard-6"],
+        [8.5, 10.5, "CDCZ-Guard-7"]
+      ];
+      guardSpots.forEach(([gx, gz, gName]) => {
+        const gNpc = window.spawnNPC("guard", gx, 0, gz, { name: gName });
+        if (gNpc) cdczGuards.push(gNpc);
+      });
+    }
+
+    // ---------------------------------------------------------
+    // 8. PER-FRAME CDCZ UPDATE HOOK
+    // ---------------------------------------------------------
+    function shootBasketball() {
+      if (!basketballHeld || !basketballMesh) return;
+      basketballHeld = false;
+      const yaw = typeof X_Dir !== "undefined" ? X_Dir : 0;
+      const pitch = typeof Y_Dir !== "undefined" ? Y_Dir : 0;
+      const speed = 10.8;
+      basketballVel.set(
+        -Math.sin(yaw) * Math.cos(pitch) * speed,
+        Math.max(4.6, Math.sin(pitch) * speed + 4.4),
+        -Math.cos(yaw) * Math.cos(pitch) * speed
+      );
+    }
+
     function updateCDCZFrame(dt) {
-      if (current_map !== "CDCZ") return;
+      if (typeof current_map !== "undefined" && current_map !== "CDCZ") return;
 
-      if (activeSeat && typeof keys !== "undefined" && keys["Space"]) {
-        standUpFromChair();
-      }
-
-      for (let i = 0; i < interactiveDoors.length; i++) {
-        const d = interactiveDoors[i];
+      // Slide cell doors smoothly
+      for (let i = 0; i < cdczDoors.length; i++) {
+        const d = cdczDoors[i];
         const targetZ = d.isOpen ? d.openZ : d.closedZ;
         d.group.position.z += (targetZ - d.group.position.z) * Math.min(1, dt * 8);
-        if (d.colliderMesh) d.colliderMesh.position.z = d.group.position.z;
       }
 
-      if (blastDoorOpen && blastDoorLeft && blastDoorRight) {
-        blastDoorLeft.position.x += (-2.95 - blastDoorLeft.position.x) * Math.min(1, dt * 3.5);
-        blastDoorRight.position.x += (2.95 - blastDoorRight.position.x) * Math.min(1, dt * 3.5);
+      // Slide blast doors open when unlocked
+      if (blastDoorOpen) {
+        leftBlastLeaf.position.x += (-3.3 - leftBlastLeaf.position.x) * Math.min(1, dt * 4);
+        rightBlastLeaf.position.x += (3.3 - rightBlastLeaf.position.x) * Math.min(1, dt * 4);
       }
 
-      if (typeof window.isHandsUp === "undefined" || !window.isHandsUp) {
-        const isClassD = Player === "classD" || Player === "Class-D";
-        const crossed = isClassD && Player_Z < YELLOW_LINE_Z && Math.abs(Player_X) < 10.0;
+      // Keep seated player locked to chair
+      if (sittingState && typeof window.setPlayerPosition === "function") {
+        window.setPlayerPosition(sittingState.seatX, -0.46, sittingState.seatZ);
+      }
+
+      // Basketball dribble, throw & hoop scoring
+      if (basketScoreCooldown > 0) basketScoreCooldown = Math.max(0, basketScoreCooldown - dt);
+
+      if (basketballMesh) {
+        if (basketballHeld && typeof Player_X !== "undefined" && typeof Player_Z !== "undefined") {
+          const yaw = typeof X_Dir !== "undefined" ? X_Dir : 0;
+          const dribbleBounce = Math.abs(Math.sin(performance.now() * 0.009)) * 0.55;
+          basketballMesh.position.set(
+            Player_X - Math.sin(yaw) * 0.65 + Math.cos(yaw) * 0.28,
+            0.13 + dribbleBounce,
+            Player_Z - Math.cos(yaw) * 0.65 - Math.sin(yaw) * 0.28
+          );
+        } else {
+          basketballVel.y -= 14.5 * dt;
+          basketballMesh.position.addScaledVector(basketballVel, dt);
+          basketballMesh.rotation.x += basketballVel.z * dt * 2.5;
+          basketballMesh.rotation.z -= basketballVel.x * dt * 2.5;
+
+          if (basketballMesh.position.y < 0.13) {
+            basketballMesh.position.y = 0.13;
+            basketballVel.y = Math.abs(basketballVel.y) * 0.72;
+            basketballVel.x *= 0.88;
+            basketballVel.z *= 0.88;
+            if (Math.abs(basketballVel.y) < 0.35) basketballVel.y = 0;
+          }
+
+          // Check hoop rim scoring
+          if (
+            basketScoreCooldown <= 0 &&
+            basketballVel.y < 0 &&
+            Math.abs(basketballMesh.position.y - 3.05) < 0.24 &&
+            Math.abs(basketballMesh.position.z - courtCenterZ) < 0.30
+          ) {
+            if (Math.abs(basketballMesh.position.x - (courtCenterX - 9.89)) < 0.30) {
+              courtScore.home += 2;
+              basketScoreCooldown = 2.0;
+              updateScoreboard();
+              if (typeof grantXP === "function") grantXP(10);
+            } else if (Math.abs(basketballMesh.position.x - (courtCenterX + 9.89)) < 0.30) {
+              courtScore.away += 2;
+              basketScoreCooldown = 2.0;
+              updateScoreboard();
+              if (typeof grantXP === "function") grantXP(10);
+            }
+          }
+        }
+      }
+
+      // Yellow security line breach alert (triggers guard pursuit without instant auto-kill)
+      if (typeof Player_Z !== "undefined" && typeof Player_X !== "undefined") {
+        const handsRaised = typeof window.isHandsUp !== "undefined" && window.isHandsUp;
+        const isClassD = typeof Player !== "undefined" && (Player === "classD" || Player === "Class-D");
+        const crossed = !handsRaised && isClassD && Player_Z < YELLOW_LINE_Z && Math.abs(Player_X) < 12.0;
+
         if (crossed) {
           if (!yellowLineBreached) {
             yellowLineBreached = true;
             yellowLineMesh.material.emissive = new THREE.Color(0xff2200);
             yellowLineMesh.material.emissiveIntensity = 1.6;
           }
-          alarmBeaconLight.intensity = 2.0 + Math.sin(performance.now() * 0.015) * 1.5;
           for (let i = 0; i < cdczGuards.length; i++) {
             const g = cdczGuards[i];
-            if (g && !g.isDead) {
-              g.hostile = true;
-              g.objective = "terminate_classD";
-            }
+            if (!g || g.isDead) continue;
+            g.hostile = true;
+            g.objective = "terminate_classD";
           }
         } else if (yellowLineBreached) {
           yellowLineBreached = false;
           yellowLineMesh.material.emissive = new THREE.Color(0xfacc15);
-          yellowLineMesh.material.emissiveIntensity = 0.35;
-          alarmBeaconLight.intensity = 0;
-        }
-      }
-
-      if (basketballMesh) {
-        if (playerHoldingBall) {
-          const bounce = Math.abs(Math.sin(performance.now() * 0.008)) * 0.35;
-          basketballMesh.position.set(
-            Player_X - Math.sin(playerYaw) * 0.65 + Math.cos(playerYaw) * 0.25,
-            Player_Y + 0.25 + bounce,
-            Player_Z - Math.cos(playerYaw) * 0.65 - Math.sin(playerYaw) * 0.25
-          );
-        } else {
-          basketballVel.y -= 13.5 * dt;
-          basketballMesh.position.addScaledVector(basketballVel, dt);
-          basketballMesh.rotation.x += basketballVel.z * dt * 3;
-          basketballMesh.rotation.z -= basketballVel.x * dt * 3;
-
-          if (basketballMesh.position.y <= 0.13) {
-            basketballMesh.position.y = 0.13;
-            basketballVel.y = Math.abs(basketballVel.y) * 0.68;
-            basketballVel.x *= 0.92;
-            basketballVel.z *= 0.92;
-            if (Math.abs(basketballVel.y) < 0.35) basketballVel.y = 0;
-          }
-
-          if (basketballMesh.position.x > 37.6) { basketballMesh.position.x = 37.6; basketballVel.x *= -0.7; }
-          if (basketballMesh.position.x < 14.4) { basketballMesh.position.x = 14.4; basketballVel.x *= -0.7; }
-          if (basketballMesh.position.z > 21.6) { basketballMesh.position.z = 21.6; basketballVel.z *= -0.7; }
-          if (basketballMesh.position.z < 3.4) { basketballMesh.position.z = 3.4; basketballVel.z *= -0.7; }
-
-          if (basketballVel.y < 0 && Math.abs(basketballMesh.position.y - 3.05) < 0.22 && Math.abs(basketballMesh.position.z - 12.5) < 0.28) {
-            if (Math.abs(basketballMesh.position.x - 16.14) < 0.28) {
-              courtScore.home += 2;
-              updateScoreboard();
-              basketballVel.x = 0.5;
-            } else if (Math.abs(basketballMesh.position.x - 35.86) < 0.28) {
-              courtScore.away += 2;
-              updateScoreboard();
-              basketballVel.x = -0.5;
-            }
-          }
+          yellowLineMesh.material.emissiveIntensity = 0.3;
         }
       }
     }
 
     if (typeof window.registerEngineFrameHook === "function") {
       window.registerEngineFrameHook(updateCDCZFrame);
+    }
+
+    // Place player cleanly in the open center of Cell #1
+    if (typeof window.setPlayerPosition === "function") {
+      window.setPlayerPosition(-9.8, 0, 2.0, -Math.PI / 2);
     }
   };
 })();
