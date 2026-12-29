@@ -2919,3 +2919,78 @@ requestAnimationFrame(GameLoop);
     window.registerEngineFrameHook(updateWetEyesBlinkPause);
   }
 })();
+/*=========================================================/
+/=============[ STANDALONE XP REWARDS BLOCK ]==============/
+/=========================================================*/
+
+(function () {
+  "use strict";
+
+  let survivalXpTimer = 0;
+  let basketXpCooldown = 0;
+
+  function updateStandaloneXPRewards(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (typeof isMenuOpen !== "undefined" && isMenuOpen) return;
+
+    // 1. Grant +3 XP every 60 seconds survived
+    survivalXpTimer += dt;
+    if (survivalXpTimer >= 60.0) {
+      survivalXpTimer -= 60.0;
+      if (typeof grantXP === "function") {
+        grantXP(3);
+      }
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast("⏱️ Survived 1 minute: +3 XP", "#38bdf8");
+      }
+    }
+
+    // 2. Automatically detect basketball rim scores in CDCZ (+10 XP) without editing CDCZ.js
+    if (basketXpCooldown > 0) {
+      basketXpCooldown = Math.max(0, basketXpCooldown - dt);
+    }
+
+    if (
+      typeof current_map !== "undefined" &&
+      current_map === "CDCZ" &&
+      basketXpCooldown <= 0 &&
+      typeof mapContainer !== "undefined"
+    ) {
+      // Find the basketball mesh (SphereGeometry radius ~0.13) inside mapContainer
+      let ball = null;
+      mapContainer.traverse((obj) => {
+        if (
+          !ball &&
+          obj.isMesh &&
+          obj.geometry &&
+          obj.geometry.type === "SphereGeometry" &&
+          obj.geometry.parameters &&
+          Math.abs(obj.geometry.parameters.radius - 0.13) < 0.01
+        ) {
+          ball = obj;
+        }
+      });
+
+      if (ball) {
+        const atRimHeight = Math.abs(ball.position.y - 3.05) < 0.22;
+        const atRimZ = Math.abs(ball.position.z - 12.5) < 0.28;
+        const atWestHoop = Math.abs(ball.position.x - 16.14) < 0.28;
+        const atEastHoop = Math.abs(ball.position.x - 35.86) < 0.28;
+
+        if (atRimHeight && atRimZ && (atWestHoop || atEastHoop)) {
+          basketXpCooldown = 2.0; // Prevent double-counting the same shot
+          if (typeof grantXP === "function") {
+            grantXP(10);
+          }
+          if (typeof window.showStatusToast === "function") {
+            window.showStatusToast("🏀 Basket Scored! +10 XP", "#f97316");
+          }
+        }
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateStandaloneXPRewards);
+  }
+})();
