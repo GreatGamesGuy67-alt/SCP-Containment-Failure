@@ -3955,3 +3955,15 @@ requestAnimationFrame(GameLoop);
     window.registerEngineFrameHook(updateSCP008Zombies);
   }
 })();
+/*=========================================================/
+/=============[ BIND [F] KEY TO ATTACK / SHOOT ]===========/
+/=========================================================*/
+window.addEventListener("keydown", function (e) {
+  if (e.code !== "KeyF") return;
+  if (typeof isDead !== "undefined" && isDead) return;
+  if (typeof isMenuOpen !== "undefined" && isMenuOpen) return;
+  if (typeof isChatOpen !== "undefined" && isChatOpen) return;
+
+  if (typeof fireCurrentWeapon === "function") fireCurrentWeapon();
+  if (typeof performMeleeOrUseAction === "function") performMeleeOrUseAction();
+});
