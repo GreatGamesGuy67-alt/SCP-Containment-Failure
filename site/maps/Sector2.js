@@ -10,7 +10,8 @@
   const HALL_H = 4.6;
   let sector2Doors = [];
   let sector2VentCovers = [];
-  let scp173CellDoorObj = null;
+  let scp173OuterDoorObj = null;
+  let scp173InnerDoorObj = null;
 
   // =========================================================
   // PROCEDURAL HIGH-DETAIL FLOOR TILE & METALLIC TEXTURES
@@ -259,7 +260,6 @@
   }
 
   // Wall with a 1.32m tall x 1.50m wide recessed crouch-only vent opening at cutoutCoord!
-  // Embedded strictly inside perimeter room walls so no hallway is ever blocked.
   function addWallWithCrouchVentOpening(parent, len, h, wallCoord, centerCoord, cutoutCoord, isNSWall, stripeMat, inwardSign, ventLabel) {
     const cutW = 1.50;
     const cutH = 1.32;
@@ -425,7 +425,7 @@
   // MODULAR HALLWAYS, JUNCTIONS (+, T, L) & DOORS
   // =========================================================
 
-  function buildHallSegment(parent, x1, z1, x2, z2, stripeMat = MAT.stripeOrange) {
+  function buildHallSegment(parent, x1, z1, x2, z2, stripeMat = MAT.stripeOrange, skipWalls = {}) {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz);
@@ -440,8 +440,8 @@
       addBox(parent, HALL_W, 0.35, len, cx, HALL_H + 0.175, cz, MAT.wallUpper, true, false);
       addBox(parent, 0.24, 0.015, len, cx, 0.008, cz, stripeMat, false, false);
 
-      addWallWithBaseboard(parent, len, HALL_H, cx - hw - 0.2, cz, true, stripeMat, 1);
-      addWallWithBaseboard(parent, len, HALL_H, cx + hw + 0.2, cz, true, stripeMat, -1);
+      if (!skipWalls.W) addWallWithBaseboard(parent, len, HALL_H, cx - hw - 0.2, cz, true, stripeMat, 1);
+      if (!skipWalls.E) addWallWithBaseboard(parent, len, HALL_H, cx + hw + 0.2, cz, true, stripeMat, -1);
 
       addBox(parent, 0.75, 0.12, len, cx, HALL_H - 0.18, cz, MAT.darkTrim, false);
       [-hw + 0.32, hw - 0.32].forEach((px) => {
@@ -453,8 +453,8 @@
       const endZ = Math.max(z1, z2);
       for (let z = startZ + 2.75; z <= endZ - 2.0; z += 5.5) {
         addBox(parent, HALL_W, 0.26, 0.32, cx, HALL_H - 0.13, z, MAT.darkTrim, false);
-        addBox(parent, 0.18, HALL_H - 0.25, 0.32, cx - hw + 0.08, (HALL_H - 0.25) / 2, z, MAT.baseboardMetal, false);
-        addBox(parent, 0.18, HALL_H - 0.25, 0.32, cx + hw - 0.08, (HALL_H - 0.25) / 2, z, MAT.baseboardMetal, false);
+        if (!skipWalls.W) addBox(parent, 0.18, HALL_H - 0.25, 0.32, cx - hw + 0.08, (HALL_H - 0.25) / 2, z, MAT.baseboardMetal, false);
+        if (!skipWalls.E) addBox(parent, 0.18, HALL_H - 0.25, 0.32, cx + hw - 0.08, (HALL_H - 0.25) / 2, z, MAT.baseboardMetal, false);
         addBox(parent, 2.4, 0.06, 0.30, cx, HALL_H - 0.03, z + 1.8, MAT.emissiveTube, false, false);
       }
     } else {
@@ -462,8 +462,8 @@
       addBox(parent, len, 0.35, HALL_W, cx, HALL_H + 0.175, cz, MAT.wallUpper, true, false);
       addBox(parent, len, 0.015, 0.24, cx, 0.008, cz, stripeMat, false, false);
 
-      addWallWithBaseboard(parent, len, HALL_H, cx, cz - hw - 0.2, false, stripeMat, 1);
-      addWallWithBaseboard(parent, len, HALL_H, cx, cz + hw + 0.2, false, stripeMat, -1);
+      if (!skipWalls.N) addWallWithBaseboard(parent, len, HALL_H, cx, cz - hw - 0.2, false, stripeMat, 1);
+      if (!skipWalls.S) addWallWithBaseboard(parent, len, HALL_H, cx, cz + hw + 0.2, false, stripeMat, -1);
 
       addBox(parent, len, 0.12, 0.75, cx, HALL_H - 0.18, cz, MAT.darkTrim, false);
       [-hw + 0.32, hw - 0.32].forEach((pz) => {
@@ -475,8 +475,8 @@
       const endX = Math.max(x1, x2);
       for (let x = startX + 2.75; x <= endX - 2.0; x += 5.5) {
         addBox(parent, 0.32, 0.26, HALL_W, x, HALL_H - 0.13, cz, MAT.darkTrim, false);
-        addBox(parent, 0.32, HALL_H - 0.25, 0.18, x, (HALL_H - 0.25) / 2, cz - hw + 0.08, MAT.baseboardMetal, false);
-        addBox(parent, 0.32, HALL_H - 0.25, 0.18, x, (HALL_H - 0.25) / 2, cz + hw - 0.08, MAT.baseboardMetal, false);
+        if (!skipWalls.N) addBox(parent, 0.32, HALL_H - 0.25, 0.18, x, (HALL_H - 0.25) / 2, cz - hw + 0.08, MAT.baseboardMetal, false);
+        if (!skipWalls.S) addBox(parent, 0.32, HALL_H - 0.25, 0.18, x, (HALL_H - 0.25) / 2, cz + hw - 0.08, MAT.baseboardMetal, false);
         addBox(parent, 0.30, 0.06, 2.4, x + 1.8, HALL_H - 0.03, cz, MAT.emissiveTube, false, false);
       }
     }
@@ -638,8 +638,8 @@
   // =========================================================
 
   function buildCentralSecurityBooth(parent, cx, cz) {
-    // Recessed cleanly inside the North-West wall behind the Central + Junction
-    // so none of the four intersecting corridors are obstructed!
+    // Recessed cleanly inside the North-West corner behind the Central + Junction:
+    // X = -7.6 to -3.2, Z = -7.6 to -3.2 (flush with the North and West corridor walls!)
     const bx = cx - 5.4;
     const bz = cz - 5.4;
     const bw = 4.4;
@@ -787,6 +787,7 @@
   }
 
   function buildBiologicalSampleLab(parent, cx, cz) {
+    // Positioned at (34.0, -19.0) so it stays completely clear of the Elevator Access corridor (Z = -18, X <= 24)!
     const w = 14.0;
     const d = 12.0;
     addTiledFloor(parent, w, d, cx, cz, MAT.labFloor, 2.0);
@@ -796,7 +797,7 @@
     addWallWithBaseboard(parent, d, HALL_H, cx - w / 2, cz, true, MAT.stripeTeal, 1);
     addWallWithBaseboard(parent, d, HALL_H, cx + w / 2, cz, true, MAT.stripeTeal, -1);
 
-    // Glass-walled South front with doorway into East Storage Corridor
+    // Glass-walled South front with doorway opening onto the East Storage & Sample Wing
     addBox(parent, 5.8, 1.1, 0.3, cx - 4.1, 0.55, cz + d / 2, MAT.baseboardMetal, true);
     addBox(parent, 5.8, 2.2, 0.06, cx - 4.1, 2.2, cz + d / 2, MAT.glass, false);
     addBox(parent, 5.8, 1.3, 0.3, cx - 4.1, 3.95, cz + d / 2, MAT.darkTrim, true);
@@ -830,10 +831,10 @@
 
     addWallWithBaseboard(parent, w, HALL_H, cx, cz - d / 2, false, MAT.stripeRed, 1);
     addWallWithBaseboard(parent, w, HALL_H, cx, cz + d / 2, false, MAT.stripeRed, -1);
-    // East outer perimeter wall (X = +43.0) houses the in-wall crouch vent entrance at Z = -14.0!
-    addWallWithCrouchVentOpening(parent, d, HALL_H, cx + w / 2, cz, -14.0, true, MAT.stripeRed, -1, "SCP-207 Perimeter Wall Vent");
+    // East outer perimeter wall (X = +49.0) houses the in-wall crouch vent entrance at Z = -10.0!
+    addWallWithCrouchVentOpening(parent, d, HALL_H, cx + w / 2, cz, -10.0, true, MAT.stripeRed, -1, "SCP-207 Perimeter Wall Vent");
 
-    // West entry wall facing the East L-Junction corridor (at cx - w/2)
+    // West entry wall facing the East Storage corridor (at cx - w/2 = 37.0)
     addWallWithBaseboard(parent, 4.8, HALL_H, cx - w / 2, cz - 3.6, true, MAT.stripeRed, 1);
     addWallWithBaseboard(parent, 4.8, HALL_H, cx - w / 2, cz + 3.6, true, MAT.stripeRed, 1);
     addBox(parent, 0.4, 1.65, 2.4, cx - w / 2, HALL_H - 0.825, cz, MAT.darkTrim, true);
@@ -896,10 +897,109 @@
     }
   }
 
-  function buildSCP173Chamber(parent, cx, cz) {
+  function buildSCP173ChamberAndBooth(parent, cx, cz) {
+    // 18m x 18m SCP-173 Concrete Containment Cell (cx = 39.0, cz = 34.0 -> X: 30..48, Z: 25..43)
+    // Preceded by a 6m Airlock Vestibule (X: 24..30, Z: 31..37) with Double Blast Doors (Outer at X=24, Inner at X=30)
+    // And an enclosed Observation & Control Booth behind reinforced glass (X: 22..30, Z: 37..43)!
     const w = 18.0;
     const d = 18.0;
 
+    // 1. DOUBLE BLAST DOOR AIRLOCK VESTIBULE (X: 24.0 to 30.0, Z: 34.0)
+    buildHallSegment(parent, 24.0, 34.0, 30.0, 34.0, MAT.stripeRed, { S: true });
+    // North wall of vestibule has the metallic entry door into the Observation Booth (at X = 26.5, Z = 37.2)
+    addWallWithBaseboard(parent, 1.5, HALL_H, 24.75, 37.2, false, MAT.stripeRed, 1);
+    addWallWithBaseboard(parent, 2.5, HALL_H, 28.75, 37.2, false, MAT.stripeRed, 1);
+    addBox(parent, 2.0, 1.65, 0.4, 26.5, HALL_H - 0.825, 37.2, MAT.darkTrim, true);
+    buildMetallicRoomDoor(parent, 26.5, 37.2, 0, "173 OBSERVATION BOOTH", "#f59e0b");
+
+    // Outer Hydraulic Blast Door (X = 24.0, Z = 34.0)
+    scp173OuterDoorObj = buildMetallicBlastDoor(
+      parent,
+      24.0,
+      34.0,
+      Math.PI / 2,
+      "173 AIRLOCK (OUTER)",
+      ["level3card", "level4card", "level5card", "level6card", "OmniCard"],
+      (opened) => {
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast(
+            opened ? "Outer 173 Airlock Blast Door opened." : "Outer 173 Airlock Blast Door sealed.",
+            "#38bdf8"
+          );
+        }
+      }
+    );
+    scp173OuterDoorObj.toggleMode = true;
+
+    // Inner Hydraulic Blast Door (X = 30.0, Z = 34.0) — directly seals SCP-173's cell!
+    scp173InnerDoorObj = buildMetallicBlastDoor(
+      parent,
+      30.0,
+      34.0,
+      Math.PI / 2,
+      "173 CELL (INNER)",
+      ["level3card", "level4card", "level5card", "level6card", "OmniCard"],
+      (opened) => {
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast(
+            opened
+              ? "⚠️ INNER 173 CHAMBER OPENED — MAINTAIN EYE CONTACT!"
+              : "Inner 173 Containment Blast Door sealed.",
+            opened ? "#ef4444" : "#22c55e"
+          );
+        }
+      }
+    );
+    scp173InnerDoorObj.toggleMode = true;
+
+    // 2. ENCLOSED OBSERVATION & CONTROL BOOTH BEHIND GLASS (X: 22.0 to 30.0, Z: 37.2 to 43.0)
+    const bx = 26.0;
+    const bz = 40.1;
+    const bw = 8.0;
+    const bd = 5.8;
+    addTiledFloor(parent, bw, bd, bx, bz, MAT.floorTile, 2.0);
+    addBox(parent, bw, 0.35, bd, bx, HALL_H + 0.175, bz, MAT.wallUpper, true, false);
+    addBox(parent, 3.2, 0.06, 1.2, bx, HALL_H - 0.03, bz, MAT.emissiveTube, false, false);
+
+    // West & South solid concrete walls of the Observation Booth
+    addWallWithBaseboard(parent, bd, HALL_H, bx - bw / 2, bz, true, MAT.stripeRed, 1);
+    addWallWithBaseboard(parent, bw, HALL_H, bx, bz + bd / 2, false, MAT.stripeRed, -1);
+
+    // Wide Panoramic Observation Glass on the East wall (X = 30.0, Z = 37.2 to 43.0) looking straight into SCP-173's cell!
+    addBox(parent, 0.45, 1.15, bd, 30.0, 0.575, bz, MAT.baseboardMetal, true);
+    addBox(parent, 0.08, 2.05, bd, 30.0, 2.175, bz, MAT.glass, true);
+    addBox(parent, 0.45, 1.40, bd, 30.0, 3.90, bz, MAT.darkTrim, true);
+
+    // Multi-Monitor Control Desk & Remote Blast-Door Override Switch inside Observation Booth
+    addBox(parent, 1.0, 0.88, 4.4, 29.1, 0.44, bz, MAT.darkTrim, true);
+    addBox(parent, 1.1, 0.06, 4.5, 29.1, 0.91, bz, MAT.chrome, false);
+
+    [-1.3, 0, 1.3].forEach((mz) => {
+      addBox(parent, 0.06, 0.46, 0.74, 29.35, 1.22, bz + mz, MAT.darkTrim, false);
+      addBox(parent, 0.02, 0.38, 0.66, 29.31, 1.22, bz + mz, MAT.screenGlow, false, false);
+    });
+
+    // Remote Dual-Blast-Door Override Console Button inside Booth
+    const remoteBtn = addBox(parent, 0.24, 0.14, 0.44, 28.85, 0.99, bz - 1.5, MAT.amberGlow, false, false);
+    makeSignPlane(parent, "173 REMOTE LOCK", "CYCLE AIRLOCK DOORS", "#f59e0b", 1.8, 0.52, 26.0, 2.8, 42.75, Math.PI);
+    remoteBtn.userData.onInteract = () => {
+      const nextState = !(scp173OuterDoorObj.isOpen || scp173InnerDoorObj.isOpen);
+      scp173OuterDoorObj.isOpen = nextState;
+      scp173InnerDoorObj.isOpen = nextState;
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast(
+          nextState ? "⚠️ Remote Override: Both 173 Blast Doors OPENED!" : "Remote Override: Both 173 Blast Doors SEALED.",
+          nextState ? "#ef4444" : "#22c55e"
+        );
+      }
+    };
+
+    if (typeof window.summonItem === "function") {
+      window.summonItem("eye_drops", 29.0, 0.98, bz + 1.4);
+      window.summonItem("level3card", 29.0, 0.98, bz + 0.5);
+    }
+
+    // 3. SCP-173 BRIGHTLY LIT WEATHERED CONCRETE CONTAINMENT CELL (X: 30.0 to 48.0, Z: 25.0 to 43.0)
     addTiledFloor(parent, w, d, cx, cz, MAT.containmentFloor, 3.0);
     addBox(parent, w, 0.35, d, cx, HALL_H + 1.0, cz, MAT.wallUpper, true, false);
 
@@ -911,10 +1011,13 @@
     cellLight.position.set(cx, HALL_H + 0.4, cz);
     parent.add(cellLight);
 
-    // Perimeter Weathered Concrete Walls (North, South, East)
+    // North, South & East Weathered Concrete Cell Walls
     addBox(parent, w, HALL_H + 1.0, 0.5, cx, (HALL_H + 1.0) / 2, cz - d / 2, MAT.weatheredWall, true);
     addBox(parent, w, HALL_H + 1.0, 0.5, cx, (HALL_H + 1.0) / 2, cz + d / 2, MAT.weatheredWall, true);
     addBox(parent, 0.5, HALL_H + 1.0, d, cx + w / 2, (HALL_H + 1.0) / 2, cz, MAT.weatheredWall, true);
+
+    // West Cell Wall South Segment (Z = 25.0 to 31.0, adjacent to Inner Blast Door at Z = 34.0)
+    addBox(parent, 0.5, HALL_H + 1.0, 6.0, 30.0, (HALL_H + 1.0) / 2, 28.0, MAT.weatheredWall, true);
 
     // Floor Drainage Grates inside cell
     [
@@ -926,39 +1029,12 @@
       addBox(parent, 1.2, 0.02, 1.2, gx, 0.012, gz, MAT.darkTrim, false, false);
     });
 
-    // West Entry Wall (at cx - w/2 = 24.0):
-    addBox(parent, 0.5, HALL_H + 1.0, 3.0, cx - w / 2, (HALL_H + 1.0) / 2, cz - 7.5, MAT.weatheredWall, true);
-    scp173CellDoorObj = buildMetallicBlastDoor(
-      parent,
-      cx - w / 2,
-      cz - 3.0,
-      Math.PI / 2,
-      "SCP-173 CHAMBER",
-      ["level3card", "level4card", "level5card", "level6card", "OmniCard"],
-      (opened) => {
-        if (typeof window.showStatusToast === "function") {
-          window.showStatusToast(
-            opened
-              ? "⚠️ SCP-173 CHAMBER OPENED — MAINTAIN DIRECT EYE CONTACT!"
-              : "SCP-173 Containment Blast Doors sealed.",
-            opened ? "#ef4444" : "#22c55e"
-          );
-        }
-      }
-    );
-    scp173CellDoorObj.toggleMode = true;
-
-    // Wide Armored Observation Window (Z = 37.0 to 46.0)
-    addBox(parent, 0.5, 1.15, 9.0, cx - w / 2, 0.575, cz + 4.5, MAT.baseboardMetal, true);
-    addBox(parent, 0.10, 2.1, 9.0, cx - w / 2, 2.2, cz + 4.5, MAT.glass, true);
-    addBox(parent, 0.5, 2.35, 9.0, cx - w / 2, 4.425, cz + 4.5, MAT.darkTrim, true);
-
     if (typeof window.spawnNPC === "function") {
-      const scp173 = window.spawnNPC("scp173", cx + 3.0, 0, cz, { name: "SCP-173" });
+      const scp173 = window.spawnNPC("scp173", cx + 3.0, 0, cz + 2.0, { name: "SCP-173" });
       if (scp173) {
         scp173.isContainedInCell = true;
         scp173.cellBounds = {
-          minX: cx - w / 2 + 0.8,
+          minX: 30.8,
           maxX: cx + w / 2 - 0.8,
           minZ: cz - d / 2 + 0.8,
           maxZ: cz + d / 2 - 0.8
@@ -975,7 +1051,8 @@
 
     sector2Doors = [];
     sector2VentCovers = [];
-    scp173CellDoorObj = null;
+    scp173OuterDoorObj = null;
+    scp173InnerDoorObj = null;
 
     if (typeof renderer !== "undefined" && renderer.shadowMap) {
       renderer.shadowMap.enabled = true;
@@ -1010,7 +1087,8 @@
     // ---------------------------------------------------------
     // 2. UPPER TRANSIT CORRIDOR -> SECTOR 1 ENTRANCE & ELEVATOR ACCESS
     // ---------------------------------------------------------
-    buildHallSegment(mapContainer, 0, -hw, 0, -18.0 + hw);
+    buildHallSegment(mapContainer, 0, -hw, 0, -7.6, MAT.stripeOrange, { W: true });
+    buildHallSegment(mapContainer, 0, -7.6, 0, -18.0 + hw, MAT.stripeOrange);
     buildJunction(mapContainer, 0, -18.0, { N: true, S: true, E: true, W: true });
     buildHallSegment(mapContainer, 0, -18.0 - hw, 0, -34.0 + hw);
 
@@ -1069,18 +1147,18 @@
     buildMTFArmory(mapContainer, 24.0 + 10.0, -34.0);
 
     // ---------------------------------------------------------
-    // 4. EAST L-JUNCTION (STORAGE & SAMPLE WING) AT (+28, 0)
+    // 4. EAST L-JUNCTION (STORAGE & SAMPLE WING) AT (+34, 0)
     // ---------------------------------------------------------
-    buildHallSegment(mapContainer, hw, 0, 28.0 - hw, 0, MAT.stripeTeal);
-    buildJunction(mapContainer, 28.0, 0, { N: true, S: false, E: false, W: true }, MAT.stripeTeal);
-    addBox(mapContainer, 5.2, 0.02, 0.35, 28.0, 0.015, 2.4, MAT.hazardYellow, false, false);
-    addBox(mapContainer, 0.35, 0.02, 5.2, 30.4, 0.015, 0.0, MAT.hazardYellow, false, false);
+    buildHallSegment(mapContainer, hw, 0, 34.0 - hw, 0, MAT.stripeTeal);
+    buildJunction(mapContainer, 34.0, 0, { N: true, S: false, E: false, W: true }, MAT.stripeTeal);
+    addBox(mapContainer, 5.2, 0.02, 0.35, 34.0, 0.015, 2.4, MAT.hazardYellow, false, false);
+    addBox(mapContainer, 0.35, 0.02, 5.2, 36.4, 0.015, 0.0, MAT.hazardYellow, false, false);
 
-    buildHallSegment(mapContainer, 28.0, -hw, 28.0, -14.0 + hw, MAT.stripeTeal);
-    buildJunction(mapContainer, 28.0, -14.0, { N: true, S: true, E: true, W: false }, MAT.stripeTeal);
+    buildHallSegment(mapContainer, 34.0, -hw, 34.0, -10.0 + hw, MAT.stripeTeal);
+    buildJunction(mapContainer, 34.0, -10.0, { N: true, S: true, E: true, W: false }, MAT.stripeTeal);
 
-    buildBiologicalSampleLab(mapContainer, 28.0, -14.0 - hw - 6.0);
-    buildSCP207Chamber(mapContainer, 28.0 + hw + 6.0, -14.0);
+    buildBiologicalSampleLab(mapContainer, 34.0, -10.0 - hw - 6.0);
+    buildSCP207Chamber(mapContainer, 34.0 + hw + 6.0, -10.0);
 
     // ---------------------------------------------------------
     // 5. SOUTH T-JUNCTION (CONTAINMENT WING) AT (0, +34)
@@ -1091,13 +1169,14 @@
     buildHallSegment(mapContainer, -hw, 34.0, -22.0, 34.0);
     buildBreachShelter(mapContainer, -22.0 - 7.0, 34.0);
 
-    buildHallSegment(mapContainer, hw, 34.0, 24.0, 34.0, MAT.stripeRed);
-    buildSCP173Chamber(mapContainer, 24.0 + 9.0, 37.0);
+    buildHallSegment(mapContainer, hw, 34.0, 23.6, 34.0, MAT.stripeRed);
+    buildSCP173ChamberAndBooth(mapContainer, 39.0, 34.0);
 
     // ---------------------------------------------------------
     // 6. WEST WING -> SECTOR 3 HEAVY CONTAINMENT CHECKPOINT
     // ---------------------------------------------------------
-    buildHallSegment(mapContainer, -hw, 0, -25.6, 0, MAT.stripeRed);
+    buildHallSegment(mapContainer, -hw, 0, -7.6, 0, MAT.stripeRed, { N: true });
+    buildHallSegment(mapContainer, -7.6, 0, -25.6, 0, MAT.stripeRed);
     buildMetallicBlastDoor(
       mapContainer,
       -26.0,
@@ -1127,34 +1206,43 @@
     buildCrouchVentCorner(mapContainer, -49.0, 34.0, { N: true, S: false, E: true, W: false }, 0.0);
     buildCrouchVentTunnel(mapContainer, -49.0 + 0.77, 34.0, -36.0, 34.0, 0.0);
 
-    // Route 2 (North Outer Wall & Ceiling Duct): Scientist Labs (-49, -34) -> MTF Armory (+44, -34) -> SCP-207 Storage (+43, -14)
+    // Route 2 (North & East Outer Perimeter Wall): Scientist Labs (-49, -34) -> MTF Armory (+44, -34) -> SCP-207 Storage (+49, -10)
     buildCrouchVentCorner(mapContainer, -49.0, -34.0, { N: true, S: true, E: true, W: false }, 0.0);
     buildCrouchVentTunnel(mapContainer, -49.0, -34.0 - 0.77, -49.0, -47.0 + 0.77, 0.0);
     buildCrouchVentCorner(mapContainer, -49.0, -47.0, { N: false, S: true, E: true, W: false }, 0.0);
-    buildCrouchVentTunnel(mapContainer, -49.0 + 0.77, -47.0, 46.5 - 0.77, -47.0, 0.0);
-    buildCrouchVentCorner(mapContainer, 46.5, -47.0, { N: false, S: true, E: false, W: true }, 0.0);
-    buildCrouchVentTunnel(mapContainer, 46.5, -47.0 + 0.77, 46.5, -14.0 - 0.77, 0.0);
-    // Branch into MTF Armory East Wall at (44, -34)
-    buildCrouchVentTunnel(mapContainer, 44.0, -34.0, 46.5 - 0.77, -34.0, 0.0);
-    // Branch into SCP-207-1 Storage East Wall at (43, -14)
-    buildCrouchVentCorner(mapContainer, 46.5, -14.0, { N: true, S: false, E: false, W: true }, 0.0);
-    buildCrouchVentTunnel(mapContainer, 43.0, -14.0, 46.5 - 0.77, -14.0, 0.0);
+    buildCrouchVentTunnel(mapContainer, -49.0 + 0.77, -47.0, 52.0 - 0.77, -47.0, 0.0);
+    buildCrouchVentCorner(mapContainer, 52.0, -47.0, { N: false, S: true, E: false, W: true }, 0.0);
+    buildCrouchVentTunnel(mapContainer, 52.0, -47.0 + 0.77, 52.0, -10.0 - 0.77, 0.0);
+    buildCrouchVentTunnel(mapContainer, 44.0, -34.0, 52.0 - 0.77, -34.0, 0.0);
+    buildCrouchVentCorner(mapContainer, 52.0, -10.0, { N: true, S: false, E: false, W: true }, 0.0);
+    buildCrouchVentTunnel(mapContainer, 49.0, -10.0, 52.0 - 0.77, -10.0, 0.0);
 
     // ---------------------------------------------------------
-    // 8. SPAWN SECTOR 2 STAFF, GUARDS & MTF UNITS
+    // 8. SPAWN SECTOR 2 STAFF, ROAMING HALLWAY SCIENTISTS, GUARDS & MTF
     // ---------------------------------------------------------
     if (typeof window.spawnNPC === "function") {
+      // 2 Guards inside the recessed Central Security Booth
       window.spawnNPC("guard", -5.8, 0, -5.8, { name: "S2-Booth-Guard-1" });
       window.spawnNPC("guard", -4.8, 0, -5.0, { name: "S2-Booth-Guard-2" });
+
+      // Corridor & Checkpoint Guards
       window.spawnNPC("guard", -18.0, 0, -18.0, { name: "S2-Checkpoint-Guard" });
       window.spawnNPC("guard", 18.0, 0, -18.0, { name: "S2-Elevator-Guard" });
       window.spawnNPC("guard", 18.0, 0, 34.0, { name: "S2-Containment-Guard" });
 
+      // 3 Scientists inside the Research Labs + 1 inside SCP-173 Observation Booth behind glass!
       window.spawnNPC("scientest", -36.5, 0, -37.0, { name: "Dr. Kondraki" });
       window.spawnNPC("scientest", -31.5, 0, -31.0, { name: "Dr. Rights" });
       window.spawnNPC("scientest", -38.0, 0, -31.0, { name: "Dr. Dan" });
-      window.spawnNPC("scientest", 21.5, 0, 42.0, { name: "Dr. Gears (173 Obs)" });
+      window.spawnNPC("scientest", 27.5, 0, 40.2, { name: "Dr. Gears (173 Booth)" });
 
+      // 4 Roaming Scientists patrolling the Sector 2 Hallways
+      window.spawnNPC("scientest", 0.0, 0, -12.0, { name: "Dr. Glass (Transit)" });
+      window.spawnNPC("scientest", -12.0, 0, -34.0, { name: "Dr. Clef (Research)" });
+      window.spawnNPC("scientest", 18.0, 0, 0.0, { name: "Dr. Bridge (Sample Wing)" });
+      window.spawnNPC("scientest", 0.0, 0, 14.0, { name: "Dr. Light (Containment)" });
+
+      // 3 MTF Units
       window.spawnNPC("MTF", 33.0, 0, -36.0, { name: "NTF-Sergeant-1" });
       window.spawnNPC("MTF", 36.5, 0, -32.0, { name: "NTF-Trooper-2" });
       window.spawnNPC("MTF", 0.0, 0, 22.0, { name: "NTF-Patrol-3" });
@@ -1185,19 +1273,19 @@
         v.pivot.rotation.x += (targetRot - v.pivot.rotation.x) * Math.min(1, dt * 8);
       }
 
-      // Enforce hard containment lock on SCP-173 while its chamber blast doors are closed
-      if (scp173CellDoorObj && typeof activeNPCs !== "undefined") {
-        const cellOpen = !!scp173CellDoorObj.isOpen;
+      // Enforce hard containment lock on SCP-173 while the Inner Chamber Blast Door is closed
+      if (scp173InnerDoorObj && typeof activeNPCs !== "undefined") {
+        const innerOpen = !!scp173InnerDoorObj.isOpen;
         for (let i = 0; i < activeNPCs.length; i++) {
           const npc = activeNPCs[i];
           if (!npc || !npc.isSCP || npc.scpType !== "scp173" || !npc.cellBounds) continue;
 
-          if (!cellOpen && npc.isContainedInCell) {
+          if (!innerOpen && npc.isContainedInCell) {
             npc.group.position.x = Math.max(npc.cellBounds.minX, Math.min(npc.cellBounds.maxX, npc.group.position.x));
             npc.group.position.z = Math.max(npc.cellBounds.minZ, Math.min(npc.cellBounds.maxZ, npc.group.position.z));
             npc.path = [];
             npc.attackCooldown = 0.5;
-          } else if (cellOpen) {
+          } else if (innerOpen) {
             npc.isContainedInCell = false;
           }
         }
