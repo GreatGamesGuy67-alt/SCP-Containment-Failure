@@ -2865,3 +2865,57 @@ requestAnimationFrame(GameLoop);
     window.registerEngineFrameHook(updatePart4Systems);
   }
 })();
+/*=========================================================/
+/===========[ WET EYES BLINK PAUSE EXTENSION ]=============/
+/=========================================================*/
+
+(function () {
+  "use strict";
+
+  const NORMAL_BLINK_MS = 6000;
+  let pausedBlinkValue = NORMAL_BLINK_MS;
+  let wasWetEyesActive = false;
+
+  function hasWetEyesEffect() {
+    return Array.isArray(active_effects) && active_effects.some((e) => e.name === "Wet_Eyes");
+  }
+
+  function updateWetEyesBlinkPause() {
+    if (isDead || isMenuOpen) return;
+
+    const wetEyesActive = hasWetEyesEffect();
+    const blinkFill = document.getElementById("hud-blink-fill");
+    const blinkText = document.getElementById("hud-blink-text");
+
+    if (wetEyesActive) {
+      // Lock in the current blink_timer value when Wet_Eyes first activates
+      if (!wasWetEyesActive) {
+        pausedBlinkValue = Math.max(500, blink_timer);
+      }
+
+      // Freeze blink_timer at the paused value so it never drains or triggers auto-blink
+      blink_timer = pausedBlinkValue;
+
+      // Update HUD bar & text to show paused status
+      const pct = Math.max(0, Math.min(100, (blink_timer / NORMAL_BLINK_MS) * 100));
+      if (blinkFill) blinkFill.style.width = `${pct}%`;
+      if (blinkText) blinkText.textContent = `PAUSED (Wet Eyes)`;
+    }
+
+    wasWetEyesActive = wetEyesActive;
+  }
+
+  // If the player presses [B] manually while Wet_Eyes is active, reset the paused value to full
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "KeyB" && !isDead && !isMenuOpen && !window.activeChatNPC) {
+      if (hasWetEyesEffect()) {
+        pausedBlinkValue = NORMAL_BLINK_MS;
+        blink_timer = NORMAL_BLINK_MS;
+      }
+    }
+  });
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateWetEyesBlinkPause);
+  }
+})();
