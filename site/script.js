@@ -3967,3 +3967,1597 @@ window.addEventListener("keydown", function (e) {
   if (typeof fireCurrentWeapon === "function") fireCurrentWeapon();
   if (typeof performMeleeOrUseAction === "function") performMeleeOrUseAction();
 });
+/*=========================================================/
+/=========[ DUAL HOTBAR + BACKPACK [I] MODAL FIX ]=========/
+/=========================================================*/
+
+(function () {
+  "use strict";
+
+  window.toggleInventoryModal = function () {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (typeof isChatOpen !== "undefined" && isChatOpen) return;
+
+    let invModal = document.getElementById("inventory-modal");
+    if (invModal && invModal.style.display === "flex") {
+      invModal.style.display = "none";
+      if (typeof isMenuOpen !== "undefined") isMenuOpen = false;
+      return;
+    }
+
+    if (typeof isMenuOpen !== "undefined") isMenuOpen = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+
+    if (!invModal) {
+      invModal = document.createElement("div");
+      invModal.id = "inventory-modal";
+      invModal.style.cssText =
+        "position:fixed;inset:0;background:rgba(2,6,23,0.78);display:flex;align-items:center;justify-content:center;z-index:9400;font-family:monospace;";
+      document.body.appendChild(invModal);
+    }
+
+    const renderDualInventory = () => {
+      const currentWeight =
+        typeof getHotbarWeight === "function" ? getHotbarWeight() : 0;
+      const maxPts = typeof MAX_HOTBAR_POINTS !== "undefined" ? MAX_HOTBAR_POINTS : 21;
+
+      const hotbarHtml = hotbar_items
+        .map((item, idx) => {
+          const pts =
+            item && typeof Item_Weight !== "undefined" && Item_Weight[item]
+              ? `${Item_Weight[item]}pt`
+              : "0pt";
+          const canMove = item && item !== "fists";
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;background:#1e293b;border:1px solid ${
+              idx === item_held ? "#38bdf8" : "#334155"
+            };padding:6px 8px;border-radius:6px;margin-bottom:5px;font-size:12px;">
+              <span>[${idx + 1}] ${item ? `${item} (${pts})` : "<span style='color:#64748b'>Empty</span>"}</span>
+              <div style="display:flex;gap:4px;">
+                ${
+                  canMove
+                    ? `<button data-hb-bag="${idx}" style="background:#0284c7;color:#fff;border:none;padding:3px 7px;border-radius:4px;cursor:pointer;font-size:11px;">↓Bag</button>
+                       <button data-hb-drop="${idx}" style="background:#dc2626;color:#fff;border:none;padding:3px 7px;border-radius:4px;cursor:pointer;font-size:11px;">Drop</button>`
+                    : ""
+                }
+              </div>
+            </div>`;
+        })
+        .join("");
+
+      const bagHtml = invetory
+        .map((item, idx) => {
+          const pts =
+            item && typeof Item_Weight !== "undefined" && Item_Weight[item]
+              ? `${Item_Weight[item]}pt`
+              : "";
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;background:#0f172a;border:1px solid #334155;padding:5px 8px;border-radius:6px;margin-bottom:4px;font-size:12px;">
+              <span>Slot ${idx + 1}: ${item ? `${item} (${pts})` : "<span style='color:#475569'>Empty</span>"}</span>
+              ${
+                item
+                  ? `<div style="display:flex;gap:4px;">
+                      <button data-bag-equip="${idx}" style="background:#16a34a;color:#fff;border:none;padding:3px 6px;border-radius:4px;cursor:pointer;font-size:11px;">Equip</button>
+                      <button data-bag-use="${idx}" style="background:#2563eb;color:#fff;border:none;padding:3px 6px;border-radius:4px;cursor:pointer;font-size:11px;">Use</button>
+                      <button data-bag-drop="${idx}" style="background:#dc2626;color:#fff;border:none;padding:3px 6px;border-radius:4px;cursor:pointer;font-size:11px;">Drop</button>
+                    </div>`
+                  : ""
+              }
+            </div>`;
+        })
+        .join("");
+
+      invModal.innerHTML = `
+        <div style="background:#0f172a;border:2px solid #38bdf8;border-radius:12px;padding:18px;width:720px;max-width:95vw;max-height:85vh;overflow-y:auto;color:#f8fafc;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <strong style="color:#38bdf8;font-size:14px;">INVENTORY & BACKPACK // HOTBAR WEIGHT: ${currentWeight}/${maxPts} PTS</strong>
+            <button id="close-dual-inv" style="background:#ef4444;color:#fff;border:none;padding:4px 10px;border-radius:6px;font-weight:bold;cursor:pointer;">Close [I]</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1.2fr;gap:14px;">
+            <div>
+              <div style="color:#94a3b8;font-size:11px;margin-bottom:6px;font-weight:bold;">7-SLOT HOTBAR</div>
+              ${hotbarHtml}
+            </div>
+            <div>
+              <div style="color:#94a3b8;font-size:11px;margin-bottom:6px;font-weight:bold;">15-SLOT BACKPACK</div>
+              ${bagHtml}
+            </div>
+          </div>
+        </div>`;
+
+      invModal.querySelector("#close-dual-inv").onclick = () => {
+        invModal.style.display = "none";
+        if (typeof isMenuOpen !== "undefined") isMenuOpen = false;
+      };
+
+      // Move Hotbar -> Backpack
+      invModal.querySelectorAll("[data-hb-bag]").forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.getAttribute("data-hb-bag"));
+          const emptyBag = invetory.findIndex((x) => !x);
+          if (emptyBag === -1) {
+            if (typeof window.showStatusToast === "function") window.showStatusToast("Backpack is full!", "#ef4444");
+            return;
+          }
+          invetory[emptyBag] = hotbar_items[i];
+          hotbar_items[i] = null;
+          if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+          if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+          renderDualInventory();
+        };
+      });
+
+      // Drop directly from Hotbar
+      invModal.querySelectorAll("[data-hb-drop]").forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.getAttribute("data-hb-drop"));
+          const dropped = hotbar_items[i];
+          if (!dropped || dropped === "fists") return;
+          hotbar_items[i] = null;
+          if (typeof window.summonItem === "function") {
+            const fx = Player_X - Math.sin(Player_Yaw) * 1.15;
+            const fz = Player_Z - Math.cos(Player_Yaw) * 1.15;
+            window.summonItem(dropped, fx, 0.25, fz);
+          }
+          if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+          if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+          renderDualInventory();
+        };
+      });
+
+      // Equip Backpack -> Hotbar
+      invModal.querySelectorAll("[data-bag-equip]").forEach((btn) => {
+        btn.onclick = () => {
+          const b = Number(btn.getAttribute("data-bag-equip"));
+          const item = invetory[b];
+          const emptyHb = hotbar_items.findIndex((x) => !x);
+          const w = typeof Item_Weight !== "undefined" ? Item_Weight[item] || 1 : 1;
+          if (emptyHb === -1 || currentWeight + w > maxPts) {
+            if (typeof window.showStatusToast === "function") window.showStatusToast("No hotbar space or exceeds 21pt limit!", "#ef4444");
+            return;
+          }
+          hotbar_items[emptyHb] = item;
+          invetory[b] = null;
+          if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+          if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+          renderDualInventory();
+        };
+      });
+
+      // Use from Backpack
+      invModal.querySelectorAll("[data-bag-use]").forEach((btn) => {
+        btn.onclick = () => {
+          const b = Number(btn.getAttribute("data-bag-use"));
+          const item = invetory[b];
+          if (item && typeof useItemAction === "function" && useItemAction(item)) {
+            invetory[b] = null;
+            if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+            renderDualInventory();
+          }
+        };
+      });
+
+      // Drop from Backpack
+      invModal.querySelectorAll("[data-bag-drop]").forEach((btn) => {
+        btn.onclick = () => {
+          const b = Number(btn.getAttribute("data-bag-drop"));
+          const dropped = invetory[b];
+          if (!dropped) return;
+          invetory[b] = null;
+          if (typeof window.summonItem === "function") {
+            const fx = Player_X - Math.sin(Player_Yaw) * 1.15;
+            const fz = Player_Z - Math.cos(Player_Yaw) * 1.15;
+            window.summonItem(dropped, fx, 0.25, fz);
+          }
+          renderDualInventory();
+        };
+      });
+    };
+
+    renderDualInventory();
+    invModal.style.display = "flex";
+  };
+})();
+/*=========================================================/
+/==[ STANDALONE MULTI-PLATFORM: PC / MOBILE / PAD / VR ]===/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  let platformMode = "PC"; // "PC" | "MOBILE" | "CONTROLLER" | "VR"
+  let xrSession = null;
+
+  // Virtual joystick & touch-look state
+  const touchState = {
+    joyId: null,
+    joyMouseDown: false,
+    joyOriginX: 0,
+    joyOriginY: 0,
+    moveX: 0,
+    moveZ: 0,
+    lookId: null,
+    lookMouseDown: false,
+    lastLookX: 0,
+    lastLookY: 0
+  };
+
+  // Gamepad button edge-detection state
+  const prevPadButtons = new Array(20).fill(false);
+  let activeGamepadIndex = null;
+
+  // Helper to check if any blocking UI modal is actually visible on screen
+  function isAnyBlockingModalVisible() {
+    const modalIds = [
+      "role-selector-modal",
+      "backpack-modal",
+      "quick-action-menu",
+      "body-loot-modal",
+      "item-rift-modal",
+      "npc-chat-modal",
+      "death-screen"
+    ];
+    for (let i = 0; i < modalIds.length; i++) {
+      const el = document.getElementById(modalIds[i]);
+      if (el && el.style.display && el.style.display !== "none") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // =========================================================
+  // 1. TOP-RIGHT CORNER PLATFORM SWITCHER HUD
+  // =========================================================
+  function createPlatformCornerHUD() {
+    if (document.getElementById("platform-corner-bar")) return;
+
+    const bar = document.createElement("div");
+    bar.id = "platform-corner-bar";
+    bar.style.cssText =
+      "position:fixed;top:14px;right:14px;display:flex;gap:5px;background:rgba(15,23,42,0.92);border:1px solid #38bdf8;border-radius:8px;padding:6px;font-family:monospace;z-index:9600;";
+
+    const modes = [
+      { id: "PC", label: "PC" },
+      { id: "MOBILE", label: "MOBILE" },
+      { id: "CONTROLLER", label: "PAD" },
+      { id: "VR", label: "VR" }
+    ];
+
+    modes.forEach(({ id, label }) => {
+      const btn = document.createElement("button");
+      btn.id = `mode-btn-${id}`;
+      btn.textContent = label;
+      btn.style.cssText =
+        "padding:5px 9px;border-radius:5px;border:1px solid #334155;font-family:monospace;font-size:12px;font-weight:bold;cursor:pointer;transition:0.15s;";
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        window.setPlatformMode(id);
+      };
+      bar.appendChild(btn);
+    });
+
+    document.body.appendChild(bar);
+  }
+
+  // =========================================================
+  // 2. MOBILE TOUCH CONTROLS OVERLAY (JOYSTICK + ACTION PADS)
+  // =========================================================
+  function createMobileControlsUI() {
+    if (document.getElementById("mobile-touch-controls")) return;
+
+    const wrap = document.createElement("div");
+    wrap.id = "mobile-touch-controls";
+    wrap.style.cssText =
+      "position:fixed;inset:0;pointer-events:none;display:none;z-index:8500;user-select:none;-webkit-user-select:none;";
+
+    // Left Virtual Joystick Base & Knob
+    const joyBase = document.createElement("div");
+    joyBase.id = "mobile-joy-base";
+    joyBase.style.cssText =
+      "position:fixed;bottom:92px;left:28px;width:120px;height:120px;border-radius:50%;background:rgba(15,23,42,0.55);border:2px solid rgba(56,189,248,0.65);pointer-events:auto;touch-action:none;cursor:grab;";
+
+    const joyKnob = document.createElement("div");
+    joyKnob.id = "mobile-joy-knob";
+    joyKnob.style.cssText =
+      "position:absolute;top:38px;left:38px;width:44px;height:44px;border-radius:50%;background:rgba(56,189,248,0.85);box-shadow:0 0 10px rgba(56,189,248,0.6);pointer-events:none;";
+    joyBase.appendChild(joyKnob);
+    wrap.appendChild(joyBase);
+
+    // Right-Side Look Touch Zone (Drag anywhere on right half to rotate camera)
+    const lookZone = document.createElement("div");
+    lookZone.id = "mobile-look-zone";
+    lookZone.style.cssText =
+      "position:fixed;top:60px;right:0;width:55vw;height:calc(100vh - 150px);pointer-events:auto;touch-action:none;";
+    wrap.appendChild(lookZone);
+
+    // Right-Side Action Buttons Cluster
+    const btnStyle =
+      "pointer-events:auto;touch-action:none;border-radius:50%;border:2px solid #38bdf8;background:rgba(15,23,42,0.78);color:#f8fafc;font-family:monospace;font-weight:bold;font-size:12px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(0,0,0,0.45);cursor:pointer;";
+
+    const actions = [
+      {
+        id: "m-btn-fire",
+        label: "USE/FIRE",
+        css: "bottom:110px;right:26px;width:68px;height:68px;border-color:#ef4444;background:rgba(127,29,29,0.82);",
+        onStart: () => {
+          if (typeof fireCurrentWeapon === "function") fireCurrentWeapon();
+          if (typeof performMeleeOrUseAction === "function") performMeleeOrUseAction();
+        }
+      },
+      {
+        id: "m-btn-interact",
+        label: "[E] USE",
+        css: "bottom:192px;right:34px;width:54px;height:54px;border-color:#22c55e;",
+        onStart: () => {
+          if (typeof handlePlayerInteract === "function") handlePlayerInteract();
+        }
+      },
+      {
+        id: "m-btn-jump",
+        label: "JUMP",
+        css: "bottom:108px;right:108px;width:54px;height:54px;",
+        onStart: () => {
+          if (typeof isGrounded !== "undefined" && isGrounded && !isAnyBlockingModalVisible()) {
+            velocityY = typeof JUMP_FORCE !== "undefined" ? JUMP_FORCE : 7.8;
+            isGrounded = false;
+          }
+        }
+      },
+      {
+        id: "m-btn-crouch",
+        label: "CROUCH",
+        css: "bottom:174px;right:102px;width:52px;height:52px;",
+        onStart: () => {
+          if (typeof isCrouching !== "undefined") isCrouching = !isCrouching;
+        }
+      },
+      {
+        id: "m-btn-reload",
+        label: "[R]",
+        css: "bottom:238px;right:96px;width:46px;height:46px;",
+        onStart: () => {
+          window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyR" }));
+        }
+      },
+      {
+        id: "m-btn-bag",
+        label: "BAG",
+        css: "top:64px;right:16px;width:48px;height:36px;border-radius:8px;",
+        onStart: () => {
+          if (typeof window.toggleInventoryModal === "function") window.toggleInventoryModal();
+        }
+      },
+      {
+        id: "m-btn-quick",
+        label: "[0] ACT",
+        css: "top:64px;right:72px;width:56px;height:36px;border-radius:8px;",
+        onStart: () => {
+          window.dispatchEvent(new KeyboardEvent("keydown", { code: "Digit0" }));
+        }
+      },
+      {
+        id: "m-btn-blink",
+        label: "BLINK",
+        css: "top:64px;right:136px;width:52px;height:36px;border-radius:8px;",
+        onStart: () => {
+          if (typeof triggerManualBlink === "function") triggerManualBlink();
+        }
+      }
+    ];
+
+    actions.forEach((act) => {
+      const b = document.createElement("button");
+      b.id = act.id;
+      b.textContent = act.label;
+      b.style.cssText = `position:fixed;${act.css}${btnStyle}`;
+      const triggerAct = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        act.onStart();
+      };
+      b.addEventListener("touchstart", triggerAct, { passive: false });
+      b.addEventListener("mousedown", triggerAct);
+      wrap.appendChild(b);
+    });
+
+    document.body.appendChild(wrap);
+
+    // Make Hotbar Slots Tappable on Mobile
+    const hotbarEl = document.getElementById("hud-hotbar");
+    if (hotbarEl) {
+      const selectHotbarSlot = (e) => {
+        if (platformMode !== "MOBILE") return;
+        const slotDiv = e.target.closest("#hud-hotbar > div");
+        if (!slotDiv) return;
+        const idx = Array.from(hotbarEl.children).indexOf(slotDiv);
+        if (idx >= 0 && idx < 7) {
+          item_held = idx;
+          if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+          if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+        }
+      };
+      hotbarEl.addEventListener("touchstart", selectHotbarSlot);
+      hotbarEl.addEventListener("mousedown", selectHotbarSlot);
+    }
+
+    // Joystick Helper (Supports both Touch AND Mouse drag for desktop testing)
+    const updateStickFromClientXY = (clientX, clientY) => {
+      const dx = clientX - touchState.joyOriginX;
+      const dy = clientY - touchState.joyOriginY;
+      const maxR = 42;
+      const dist = Math.min(maxR, Math.hypot(dx, dy));
+      const ang = Math.atan2(dy, dx);
+      const clampedX = Math.cos(ang) * dist;
+      const clampedY = Math.sin(ang) * dist;
+
+      joyKnob.style.transform = `translate(${clampedX}px, ${clampedY}px)`;
+      touchState.moveX = clampedX / maxR;
+      touchState.moveZ = clampedY / maxR;
+    };
+
+    const clearStick = () => {
+      touchState.joyId = null;
+      touchState.joyMouseDown = false;
+      touchState.moveX = 0;
+      touchState.moveZ = 0;
+      joyKnob.style.transform = "translate(0px, 0px)";
+    };
+
+    joyBase.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const t = e.changedTouches[0];
+      const rect = joyBase.getBoundingClientRect();
+      touchState.joyId = t.identifier;
+      touchState.joyOriginX = rect.left + rect.width / 2;
+      touchState.joyOriginY = rect.top + rect.height / 2;
+      updateStickFromClientXY(t.clientX, t.clientY);
+    }, { passive: false });
+
+    joyBase.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === touchState.joyId) {
+          updateStickFromClientXY(t.clientX, t.clientY);
+        }
+      }
+    }, { passive: false });
+
+    joyBase.addEventListener("touchend", (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === touchState.joyId) clearStick();
+      }
+    });
+    joyBase.addEventListener("touchcancel", clearStick);
+
+    // Mouse support on Joystick so clicking MOBILE on PC works too
+    joyBase.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = joyBase.getBoundingClientRect();
+      touchState.joyMouseDown = true;
+      touchState.joyOriginX = rect.left + rect.width / 2;
+      touchState.joyOriginY = rect.top + rect.height / 2;
+      updateStickFromClientXY(e.clientX, e.clientY);
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (touchState.joyMouseDown) {
+        updateStickFromClientXY(e.clientX, e.clientY);
+      }
+      if (touchState.lookMouseDown && !isAnyBlockingModalVisible()) {
+        const dx = e.clientX - touchState.lastLookX;
+        const dy = e.clientY - touchState.lastLookY;
+        touchState.lastLookX = e.clientX;
+        touchState.lastLookY = e.clientY;
+        Player_Yaw -= dx * 0.0055;
+        Player_Pitch = Math.max(
+          -Math.PI / 2 + 0.05,
+          Math.min(Math.PI / 2 - 0.05, Player_Pitch - dy * 0.0055)
+        );
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (touchState.joyMouseDown) clearStick();
+      touchState.lookMouseDown = false;
+    });
+
+    // Camera Look Drag Listeners (Touch + Mouse)
+    lookZone.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      if (touchState.lookId === null) {
+        const t = e.changedTouches[0];
+        touchState.lookId = t.identifier;
+        touchState.lastLookX = t.clientX;
+        touchState.lastLookY = t.clientY;
+      }
+    }, { passive: false });
+
+    lookZone.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      if (isAnyBlockingModalVisible()) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier !== touchState.lookId) continue;
+        const dx = t.clientX - touchState.lastLookX;
+        const dy = t.clientY - touchState.lastLookY;
+        touchState.lastLookX = t.clientX;
+        touchState.lastLookY = t.clientY;
+
+        Player_Yaw -= dx * 0.0055;
+        Player_Pitch = Math.max(
+          -Math.PI / 2 + 0.05,
+          Math.min(Math.PI / 2 - 0.05, Player_Pitch - dy * 0.0055)
+        );
+      }
+    }, { passive: false });
+
+    const resetLook = (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === touchState.lookId) {
+          touchState.lookId = null;
+        }
+      }
+    };
+    lookZone.addEventListener("touchend", resetLook);
+    lookZone.addEventListener("touchcancel", resetLook);
+
+    lookZone.addEventListener("mousedown", (e) => {
+      if (platformMode !== "MOBILE") return;
+      e.preventDefault();
+      touchState.lookMouseDown = true;
+      touchState.lastLookX = e.clientX;
+      touchState.lastLookY = e.clientY;
+    });
+  }
+
+  // =========================================================
+  // 3. CONTROLLER (GAMEPAD API) SUPPORT & CONTROLS GUIDE
+  // =========================================================
+  let padBanner = null;
+  function updateControllerBanner(pad) {
+    if (platformMode !== "CONTROLLER") {
+      if (padBanner) padBanner.style.display = "none";
+      return;
+    }
+    if (!padBanner) {
+      padBanner = document.createElement("div");
+      padBanner.id = "controller-status-banner";
+      padBanner.style.cssText =
+        "position:fixed;top:56px;right:14px;background:rgba(15,23,42,0.92);border:1px solid #22c55e;color:#bbf7d0;padding:7px 12px;border-radius:6px;font-family:monospace;font-size:11px;line-height:1.45;text-align:right;z-index:9600;";
+      document.body.appendChild(padBanner);
+    }
+    padBanner.style.display = "block";
+    if (!pad) {
+      padBanner.style.borderColor = "#f59e0b";
+      padBanner.style.color = "#fde68a";
+      padBanner.innerHTML = "🎮 No Controller Detected<br>Press any button on your gamepad";
+    } else {
+      padBanner.style.borderColor = "#22c55e";
+      padBanner.style.color = "#bbf7d0";
+      padBanner.innerHTML =
+        `🎮 ${pad.id.slice(0, 26)}<br>` +
+        `[LS] Move/Sprint | [RS] Look | [RT] Fire/Use<br>` +
+        `[A] Jump | [B] Crouch | [X] Reload | [Y] Interact<br>` +
+        `[LB/RB] Hotbar | [LT] Blink | [Select] Bag | [Start] Roles`;
+    }
+  }
+
+  window.addEventListener("gamepadconnected", (e) => {
+    activeGamepadIndex = e.gamepad.index;
+    if (typeof window.showStatusToast === "function") {
+      window.showStatusToast(`🎮 Controller Connected: ${e.gamepad.id.slice(0, 28)}`, "#22c55e");
+    }
+    if (platformMode === "PC") {
+      window.setPlatformMode("CONTROLLER");
+    }
+  });
+
+  window.addEventListener("gamepaddisconnected", (e) => {
+    if (activeGamepadIndex === e.gamepad.index) {
+      activeGamepadIndex = null;
+    }
+    if (typeof window.showStatusToast === "function") {
+      window.showStatusToast("🎮 Controller Disconnected", "#f59e0b");
+    }
+  });
+
+  function getActiveGamepad() {
+    if (!navigator.getGamepads) return null;
+    const pads = navigator.getGamepads();
+    if (activeGamepadIndex !== null && pads[activeGamepadIndex]) {
+      return pads[activeGamepadIndex];
+    }
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i]) {
+        activeGamepadIndex = pads[i].index;
+        return pads[i];
+      }
+    }
+    return null;
+  }
+
+  function updateGamepadControls(dt) {
+    const pad = getActiveGamepad();
+    updateControllerBanner(pad);
+    if (!pad) return;
+
+    const btnPressed = (idx) => !!(pad.buttons[idx] && pad.buttons[idx].pressed);
+    const justPressed = (idx) => btnPressed(idx) && !prevPadButtons[idx];
+
+    if (justPressed(9)) {
+      if (typeof window.openRoleSelector === "function") window.openRoleSelector();
+    }
+    if (justPressed(8)) {
+      if (typeof window.toggleInventoryModal === "function") window.toggleInventoryModal();
+    }
+    if (typeof isDead !== "undefined" && isDead && justPressed(2)) {
+      if (typeof window.respawnPlayer === "function") window.respawnPlayer();
+    }
+
+    if (!isAnyBlockingModalVisible()) {
+      const deadzone = 0.16;
+
+      // Left Stick: Movement (Axes 0 = X, 1 = Y)
+      const lx = Math.abs(pad.axes[0] || 0) > deadzone ? pad.axes[0] : 0;
+      const ly = Math.abs(pad.axes[1] || 0) > deadzone ? pad.axes[1] : 0;
+      const moveMag = Math.hypot(lx, ly);
+
+      if (moveMag > 0.05) {
+        const forward = -ly;
+        const strafe = lx;
+        const isSprinting = (btnPressed(10) || moveMag > 0.88) && !isCrouching && stamina > 5;
+        const speed = isCrouching ? 2.1 : isSprinting ? 6.9 : 4.4;
+        if (isSprinting) stamina = Math.max(0, stamina - 18 * dt);
+
+        const sinY = Math.sin(Player_Yaw);
+        const cosY = Math.cos(Player_Yaw);
+        const stepX = (-sinY * forward + cosY * strafe) * speed * dt;
+        const stepZ = (-cosY * forward - sinY * strafe) * speed * dt;
+
+        if (typeof resolvePlayerCollisions === "function") {
+          const resolved = resolvePlayerCollisions(Player_X + stepX, Player_Z + stepZ);
+          Player_X = resolved.x;
+          Player_Z = resolved.z;
+        } else {
+          Player_X += stepX;
+          Player_Z += stepZ;
+        }
+      }
+
+      // Right Stick: Camera Look (Axes 2 = Yaw, 3 = Pitch)
+      const rx = Math.abs(pad.axes[2] || 0) > deadzone ? pad.axes[2] : 0;
+      const ry = Math.abs(pad.axes[3] || 0) > deadzone ? pad.axes[3] : 0;
+      if (rx !== 0 || ry !== 0) {
+        Player_Yaw -= rx * 2.4 * dt;
+        Player_Pitch = Math.max(
+          -Math.PI / 2 + 0.05,
+          Math.min(Math.PI / 2 - 0.05, Player_Pitch - ry * 1.9 * dt)
+        );
+      }
+
+      // Face Buttons (0=A/Cross, 1=B/Circle, 2=X/Square, 3=Y/Triangle)
+      if (justPressed(0) && typeof isGrounded !== "undefined" && isGrounded) {
+        velocityY = typeof JUMP_FORCE !== "undefined" ? JUMP_FORCE : 7.8;
+        isGrounded = false;
+      }
+      if (justPressed(1) && typeof isCrouching !== "undefined") {
+        isCrouching = !isCrouching;
+      }
+      if (justPressed(2)) {
+        window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyR" }));
+      }
+      if (justPressed(3)) {
+        if (typeof handlePlayerInteract === "function") handlePlayerInteract();
+      }
+
+      // Bumpers & Triggers (4=LB, 5=RB, 6=LT, 7=RT)
+      if (justPressed(4)) {
+        item_held = (item_held + 6) % 7;
+        if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+        if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      }
+      if (justPressed(5)) {
+        item_held = (item_held + 1) % 7;
+        if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+        if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      }
+      if (justPressed(6)) {
+        if (typeof triggerManualBlink === "function") triggerManualBlink();
+      }
+
+      // RT -> Fire / Melee / Use Held Item
+      const rtVal = pad.buttons[7] ? pad.buttons[7].value : 0;
+      if (rtVal > 0.35 || btnPressed(7)) {
+        if (typeof fireCurrentWeapon === "function") fireCurrentWeapon();
+        if (justPressed(7) && typeof performMeleeOrUseAction === "function") {
+          performMeleeOrUseAction();
+        }
+      }
+
+      // D-Pad (12=Up, 13=Down, 14=Left, 15=Right)
+      if (justPressed(12)) {
+        window.dispatchEvent(new KeyboardEvent("keydown", { code: "Digit0" }));
+      }
+      if (justPressed(13)) {
+        if (typeof window.dropHeldItem === "function") window.dropHeldItem();
+      }
+      if (justPressed(14)) {
+        item_held = (item_held + 6) % 7;
+        if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+        if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      }
+      if (justPressed(15)) {
+        item_held = (item_held + 1) % 7;
+        if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+        if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      }
+    }
+
+    for (let i = 0; i < prevPadButtons.length; i++) {
+      prevPadButtons[i] = btnPressed(i);
+    }
+  }
+
+  // =========================================================
+  // 4. VR MODE (WEBXR HEADSET OR STEREOSCOPIC SPLIT-SCREEN)
+  // =========================================================
+  let vrBanner = null;
+  function setVRBanner(text) {
+    if (!text) {
+      if (vrBanner) vrBanner.style.display = "none";
+      return;
+    }
+    if (!vrBanner) {
+      vrBanner = document.createElement("div");
+      vrBanner.style.cssText =
+        "position:fixed;top:56px;right:14px;background:rgba(15,23,42,0.92);border:1px solid #a855f7;color:#e9d5ff;padding:6px 12px;border-radius:6px;font-family:monospace;font-size:11px;z-index:9600;";
+      document.body.appendChild(vrBanner);
+    }
+    vrBanner.textContent = text;
+    vrBanner.style.display = "block";
+  }
+
+  async function enableVRMode() {
+    if (navigator.xr && typeof navigator.xr.isSessionSupported === "function") {
+      try {
+        const supported = await navigator.xr.isSessionSupported("immersive-vr");
+        if (supported && renderer && renderer.xr) {
+          renderer.xr.enabled = true;
+          xrSession = await navigator.xr.requestSession("immersive-vr", {
+            optionalFeatures: ["local-floor", "bounded-floor"]
+          });
+          await renderer.xr.setSession(xrSession);
+          xrSession.addEventListener("end", () => {
+            xrSession = null;
+            renderer.xr.enabled = false;
+            window.setPlatformMode("PC");
+          });
+          setVRBanner("🥽 WebXR Headset Active");
+          return;
+        }
+      } catch (err) {
+        console.warn("WebXR fallback to Stereoscopic Split-Screen:", err);
+      }
+    }
+    setVRBanner("🥽 VR Split-Screen Active (Tilt phone, gamepad, or drag to look)");
+  }
+
+  function disableVRMode() {
+    if (xrSession) {
+      xrSession.end().catch(() => {});
+      xrSession = null;
+    }
+    if (typeof renderer !== "undefined" && renderer) {
+      if (renderer.xr) renderer.xr.enabled = false;
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+    }
+    setVRBanner("");
+  }
+
+  window.addEventListener("deviceorientation", (e) => {
+    if (platformMode !== "VR" || xrSession || e.beta === null || e.gamma === null) return;
+    if (isAnyBlockingModalVisible()) return;
+    const tiltTurn = THREE.MathUtils.degToRad(e.gamma || 0);
+    if (Math.abs(tiltTurn) > 0.12) {
+      Player_Yaw -= tiltTurn * 0.035;
+    }
+  });
+
+  // =========================================================
+  // 5. MODE SWITCHER CONTROLLER
+  // =========================================================
+  window.setPlatformMode = function (mode) {
+    platformMode = mode;
+    createPlatformCornerHUD();
+    createMobileControlsUI();
+
+    ["PC", "MOBILE", "CONTROLLER", "VR"].forEach((m) => {
+      const btn = document.getElementById(`mode-btn-${m}`);
+      if (!btn) return;
+      const active = m === mode;
+      btn.style.background = active ? "#38bdf8" : "#1e293b";
+      btn.style.color = active ? "#090d16" : "#cbd5e1";
+    });
+
+    const mobileUI = document.getElementById("mobile-touch-controls");
+    if (mobileUI) {
+      mobileUI.style.display = mode === "MOBILE" || (mode === "VR" && !xrSession) ? "block" : "none";
+    }
+
+    if (mode !== "PC" && document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+
+    if (mode === "VR") {
+      enableVRMode();
+    } else {
+      disableVRMode();
+    }
+
+    if (mode !== "CONTROLLER" && padBanner) {
+      padBanner.style.display = "none";
+    }
+
+    if (typeof window.showStatusToast === "function") {
+      window.showStatusToast(`Control Mode: ${mode}`, "#38bdf8");
+    }
+  };
+
+  // =========================================================
+  // 6. PER-FRAME HOOK (MOBILE JOYSTICK, GAMEPAD & VR STEREO)
+  // =========================================================
+  function updateMultiPlatformFrame(dt) {
+    const blocked = isAnyBlockingModalVisible();
+
+    // 1. Mobile Touch Joystick Movement
+    if ((platformMode === "MOBILE" || platformMode === "VR") && !blocked) {
+      const forward = -touchState.moveZ;
+      const strafe = touchState.moveX;
+      const mag = Math.hypot(forward, strafe);
+
+      if (mag > 0.12) {
+        const isSprinting = mag > 0.85 && !isCrouching && stamina > 5;
+        const speed = isCrouching ? 2.1 : isSprinting ? 6.9 : 4.4;
+        if (isSprinting) stamina = Math.max(0, stamina - 18 * dt);
+
+        const sinY = Math.sin(Player_Yaw);
+        const cosY = Math.cos(Player_Yaw);
+        const moveX = (-sinY * forward + cosY * strafe) * speed * dt;
+        const moveZ = (-cosY * forward - sinY * strafe) * speed * dt;
+
+        if (typeof resolvePlayerCollisions === "function") {
+          const resolved = resolvePlayerCollisions(Player_X + moveX, Player_Z + stepZ_safe(moveZ));
+          Player_X = resolved.x;
+          Player_Z = resolved.z;
+        } else {
+          Player_X += moveX;
+          Player_Z += moveZ;
+        }
+
+        // Sync camera position immediately so movement is visible
+        if (typeof camera !== "undefined" && camera) {
+          const eyeH = typeof isCrouching !== "undefined" && isCrouching ? 1.05 : 1.68;
+          camera.position.set(Player_X, Player_Y + eyeH, Player_Z);
+        }
+      }
+    }
+
+    // 2. Gamepad / Controller Polling
+    if (platformMode === "CONTROLLER" || platformMode === "VR") {
+      updateGamepadControls(dt);
+    }
+
+    // 3. Stereoscopic Side-by-Side Render for VR Fallback
+    if (platformMode === "VR" && !xrSession && renderer && scene && camera) {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const halfW = Math.floor(w / 2);
+      const ipdOffset = 0.032;
+
+      const rightVec = new THREE.Vector3(Math.cos(Player_Yaw), 0, -Math.sin(Player_Yaw));
+      const basePos = camera.position.clone();
+
+      renderer.setScissorTest(true);
+
+      // Left Eye
+      camera.aspect = halfW / h;
+      camera.updateProjectionMatrix();
+      camera.position.copy(basePos).addScaledVector(rightVec, -ipdOffset);
+      renderer.setViewport(0, 0, halfW, h);
+      renderer.setScissor(0, 0, halfW, h);
+      renderer.render(scene, camera);
+
+      // Right Eye
+      camera.position.copy(basePos).addScaledVector(rightVec, ipdOffset);
+      renderer.setViewport(halfW, 0, w - halfW, h);
+      renderer.setScissor(halfW, 0, w - halfW, h);
+      renderer.render(scene, camera);
+
+      camera.position.copy(basePos);
+      renderer.setScissorTest(false);
+    }
+  }
+
+  function stepZ_safe(val) {
+    return Number.isFinite(val) ? val : 0;
+  }
+
+  // Initialize HUD & auto-detect device on startup
+  createPlatformCornerHUD();
+  createMobileControlsUI();
+
+  const isTouchDevice = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+  window.setPlatformMode(isTouchDevice ? "MOBILE" : "PC");
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateMultiPlatformFrame);
+  }
+})();
+/*=========================================================/
+/====[ STANDALONE SCP MODULE: 173, 096, 049 & 457 ]========/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  // =========================================================
+  // 1. HIGH-POLY 3D SCP RIG BUILDERS
+  // =========================================================
+
+  function buildSCP173Rig() {
+    const root = new THREE.Group();
+
+    const texCanvas = document.createElement("canvas");
+    texCanvas.width = 256;
+    texCanvas.height = 256;
+    const ctx = texCanvas.getContext("2d");
+    ctx.fillStyle = "#c8b99e";
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 1800; i++) {
+      ctx.fillStyle = i % 2 === 0 ? "rgba(68,64,60,0.12)" : "rgba(255,255,255,0.1)";
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+    }
+    const concreteTex = new THREE.CanvasTexture(texCanvas);
+
+    const concreteMat = new THREE.MeshStandardMaterial({
+      map: concreteTex,
+      color: 0xd6c7ae,
+      roughness: 0.92,
+      metalness: 0.05
+    });
+    const rebarMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.6, metalness: 0.8 });
+    const redPaintMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.65 });
+    const greenPaintMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 });
+
+    const lowerTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.62, 20), concreteMat);
+    lowerTorso.position.y = 0.88;
+    const waistPinch = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.24, 0.22, 20), concreteMat);
+    waistPinch.position.y = 1.26;
+    const upperTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.21, 0.48, 20), concreteMat);
+    upperTorso.position.y = 1.56;
+    root.add(lowerTorso, waistPinch, upperTorso);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 24, 20), concreteMat);
+    head.scale.set(0.95, 1.18, 0.95);
+    head.position.set(0, 2.04, 0.02);
+    root.add(head);
+
+    const eyeL = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.016, 10, 18), greenPaintMat);
+    eyeL.position.set(-0.10, 2.12, 0.28);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.10;
+
+    const browMark = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.035, 0.04), redPaintMat);
+    browMark.position.set(0, 2.21, 0.27);
+    const mouthRing = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.018, 10, 18), redPaintMat);
+    mouthRing.position.set(0, 1.94, 0.29);
+    root.add(eyeL, eyeR, browMark, mouthRing);
+
+    [
+      [-0.08, 0.04, 0.12],
+      [0.09, -0.03, -0.15],
+      [0.0, 0.06, 0.05]
+    ].forEach(([rx, rz, tilt]) => {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.24, 8), rebarMat);
+      bar.position.set(rx, 2.42, rz);
+      bar.rotation.z = tilt;
+      root.add(bar);
+    });
+
+    const buildArm = (side) => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.32, 1.66, 0);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.072, 0.56, 14), concreteMat);
+      arm.rotation.x = -Math.PI * 0.44;
+      arm.rotation.z = side * -0.18;
+      arm.position.set(side * 0.05, -0.05, 0.26);
+      const handMesh = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), concreteMat);
+      handMesh.position.set(side * 0.09, -0.09, 0.53);
+      shoulder.add(arm, handMesh);
+      root.add(shoulder);
+      return { shoulder, handMesh };
+    };
+
+    const buildLeg = (side) => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.15, 0.60, 0);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.125, 0.60, 16), concreteMat);
+      leg.position.y = -0.30;
+      hip.add(leg);
+      root.add(hip);
+      return { hip };
+    };
+
+    const leftArm = buildArm(-1);
+    const rightArm = buildArm(1);
+    const leftLeg = buildLeg(-1);
+    const rightLeg = buildLeg(1);
+
+    root.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    return { root, head, torso: upperTorso, leftArm, rightArm, leftLeg, rightLeg };
+  }
+
+  function buildSCP096Rig() {
+    const root = new THREE.Group();
+    const paleSkinMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.78,
+      metalness: 0.05
+    });
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.7 });
+    const eyeGlowMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const jawMat = new THREE.MeshBasicMaterial({ color: 0x450a0a });
+
+    // Tall, emaciated skeletal torso
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.86, 0.20), paleSkinMat);
+    torso.position.y = 1.48;
+    root.add(torso);
+
+    // Visible ribcage ridges
+    for (let r = 0; r < 4; r++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.035, 0.22), ribMat);
+      rib.position.set(0, 1.32 + r * 0.12, 0);
+      root.add(rib);
+    }
+
+    // Elongated head with wide hollow eyes & unhinged jaw
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.36, 0.26), paleSkinMat);
+    head.position.set(0, 2.12, 0.03);
+    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.02), eyeGlowMat);
+    eyeL.position.set(-0.06, 2.17, 0.165);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.06;
+
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.05), jawMat);
+    jaw.position.set(0, 1.98, 0.15);
+    jaw.visible = false; // Opens wide when enraged!
+    root.add(head, eyeL, eyeR, jaw);
+
+    // Extremely long, thin arms reaching down to knees
+    const buildArm = (side) => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.25, 1.85, 0);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 1.15, 12), paleSkinMat);
+      arm.position.y = -0.56;
+      const handMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.06), paleSkinMat);
+      handMesh.position.y = -1.16;
+      shoulder.add(arm, handMesh);
+      root.add(shoulder);
+      return { shoulder, handMesh };
+    };
+
+    // Long, spindly legs
+    const buildLeg = (side) => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.11, 1.05, 0);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 1.05, 12), paleSkinMat);
+      leg.position.y = -0.525;
+      hip.add(leg);
+      root.add(hip);
+      return { hip };
+    };
+
+    const leftArm = buildArm(-1);
+    const rightArm = buildArm(1);
+    const leftLeg = buildLeg(-1);
+    const rightLeg = buildLeg(1);
+
+    root.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    return { root, head, torso, jaw, leftArm, rightArm, leftLeg, rightLeg };
+  }
+
+  function buildSCP049Rig() {
+    const root = new THREE.Group();
+    const robeMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.85, metalness: 0.1 });
+    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.2 });
+    const maskMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.1 });
+    const lensMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+    // Heavy Plague Doctor Cloak & Robes
+    const lowerRobe = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.38, 0.95, 18), robeMat);
+    lowerRobe.position.y = 0.55;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.65, 0.28), robeMat);
+    torso.position.y = 1.28;
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), robeMat);
+    hood.position.set(0, 1.76, -0.02);
+    const shoulderMantle = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.42, 0.24, 18), leatherMat);
+    shoulderMantle.position.y = 1.54;
+    root.add(lowerRobe, torso, hood, shoulderMantle);
+
+    // Ceramic Plague Doctor Mask + Curved Beak
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.30, 0.28), maskMat);
+    head.position.set(0, 1.74, 0.03);
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.30, 14), maskMat);
+    beak.rotation.x = Math.PI * 0.56;
+    beak.position.set(0, 1.70, 0.28);
+
+    const eyeL = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.03, 14), lensMat);
+    eyeL.rotation.x = Math.PI / 2;
+    eyeL.position.set(-0.07, 1.78, 0.17);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.07;
+    root.add(head, beak, eyeL, eyeR);
+
+    const buildArm = (side) => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.32, 1.50, 0);
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.10, 0.56, 12), robeMat);
+      sleeve.position.y = -0.26;
+      const handMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.11), leatherMat);
+      handMesh.position.y = -0.56;
+      shoulder.add(sleeve, handMesh);
+      root.add(shoulder);
+      return { shoulder, handMesh };
+    };
+
+    const buildLeg = (side) => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.13, 0.75, 0);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.75, 12), leatherMat);
+      leg.position.y = -0.375;
+      hip.add(leg);
+      root.add(hip);
+      return { hip };
+    };
+
+    const leftArm = buildArm(-1);
+    const rightArm = buildArm(1);
+    const leftLeg = buildLeg(-1);
+    const rightLeg = buildLeg(1);
+
+    root.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    return { root, head, torso, leftArm, rightArm, leftLeg, rightLeg };
+  }
+
+  function buildSCP457Rig() {
+    const root = new THREE.Group();
+    const coreFlameMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    const outerFlameMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xea580c,
+      emissiveIntensity: 1.4,
+      roughness: 0.4,
+      transparent: true,
+      opacity: 0.88
+    });
+    const emberMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+
+    // Glowing Fire PointLight attached to SCP-457
+    const fireLight = new THREE.PointLight(0xf97316, 2.4, 14);
+    fireLight.position.set(0, 1.5, 0);
+    root.add(fireLight);
+
+    // Incandescent Humanoid Fire Body
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.68, 0.26), outerFlameMat);
+    torso.position.y = 1.15;
+    const innerCore = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.48, 0.14), coreFlameMat);
+    innerCore.position.y = 1.15;
+    root.add(torso, innerCore);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 16, 14), outerFlameMat);
+    head.position.y = 1.70;
+    const crownFlame = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 12), emberMat);
+    crownFlame.position.y = 1.98;
+    root.add(head, crownFlame);
+
+    const buildArm = (side) => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.33, 1.42, 0);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.055, 0.58, 12), outerFlameMat);
+      arm.position.y = -0.28;
+      const handMesh = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), coreFlameMat);
+      handMesh.position.y = -0.58;
+      shoulder.add(arm, handMesh);
+      root.add(shoulder);
+      return { shoulder, handMesh };
+    };
+
+    const buildLeg = (side) => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.14, 0.80, 0);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.065, 0.80, 12), outerFlameMat);
+      leg.position.y = -0.40;
+      hip.add(leg);
+      root.add(hip);
+      return { hip };
+    };
+
+    const leftArm = buildArm(-1);
+    const rightArm = buildArm(1);
+    const leftLeg = buildLeg(-1);
+    const rightLeg = buildLeg(1);
+
+    return { root, head, torso, crownFlame, fireLight, leftArm, rightArm, leftLeg, rightLeg };
+  }
+
+  // =========================================================
+  // 2. HOOK INTO window.spawnNPC FOR SCP-173, 096, 049, 457
+  // =========================================================
+  const SCP_BUILDERS = {
+    scp173: { label: "SCP-173", health: 9999, build: buildSCP173Rig },
+    scp096: { label: "SCP-096", health: 4500, build: buildSCP096Rig },
+    scp049: { label: "SCP-049", health: 650, build: buildSCP049Rig },
+    scp457: { label: "SCP-457", health: 800, build: buildSCP457Rig }
+  };
+
+  if (typeof window.spawnNPC === "function") {
+    const prevSpawnNPC = window.spawnNPC;
+    window.spawnNPC = function (roleKey, x, y, z, options = {}) {
+      const normalized = String(roleKey || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const scpSpec = SCP_BUILDERS[normalized];
+      if (!scpSpec) {
+        return prevSpawnNPC.call(this, roleKey, x, y, z, options);
+      }
+
+      let px = x, py = y, pz = z, opts = options;
+      if (typeof x === "object" && x !== null) {
+        px = x.x || 0;
+        py = x.y || 0;
+        pz = x.z || 0;
+        opts = y || {};
+      }
+
+      const rig = scpSpec.build();
+      rig.root.position.set(px, py, pz);
+
+      const npc = {
+        id: opts.name || scpSpec.label,
+        role: normalized,
+        scpType: normalized,
+        isSCP: true,
+        group: rig.root,
+        rig: rig,
+        alertSprite: null,
+        health: opts.health || scpSpec.health,
+        maxHealth: opts.health || scpSpec.health,
+        isDead: false,
+        hostile: normalized === "scp457" || normalized === "scp049",
+        stealthPacified: false,
+        stealthTimer: 0,
+        objective: "contain_breach",
+        homePos: new THREE.Vector3(px, py, pz),
+        targetPos: null,
+        path: [],
+        pathIndex: 0,
+        repathTimer: 0,
+        stuckTimer: 0,
+        lastCheckPos: new THREE.Vector3(px, py, pz),
+        walkPhase: 0,
+        attackCooldown: 0,
+        // SCP-173 state
+        wasObservedLastFrame: false,
+        // SCP-096 state: "docile" | "triggered" | "enraged"
+        rageState: "docile",
+        rageWindupTimer: 0,
+        loot: []
+      };
+
+      mapContainer.add(rig.root);
+      activeNPCs.push(npc);
+      return npc;
+    };
+  }
+
+  // =========================================================
+  // 3. SHARED LINE-OF-SIGHT & MOVEMENT HELPERS
+  // =========================================================
+  function isPlayerLookingAtSCP(npc, maxDist, minDot) {
+    if (typeof isDead !== "undefined" && isDead) return false;
+    const dx = npc.group.position.x - Player_X;
+    const dz = npc.group.position.z - Player_Z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > maxDist) return false;
+
+    const camForwardX = -Math.sin(Player_Yaw);
+    const camForwardZ = -Math.cos(Player_Yaw);
+    const dot = (camForwardX * dx + camForwardZ * dz) / (dist || 1);
+    if (dot < minDot) return false;
+
+    if (typeof hasLineOfSight === "function") {
+      return hasLineOfSight({ x: Player_X, z: Player_Z }, npc.group.position);
+    }
+    return true;
+  }
+
+  function moveSCPAlongAStar(npc, goalPos, speed, dt) {
+    const distToGoal = Math.hypot(goalPos.x - npc.group.position.x, goalPos.z - npc.group.position.z);
+    if (distToGoal <= 1.25) return distToGoal;
+
+    npc.repathTimer = Math.max(0, (npc.repathTimer || 0) - dt);
+    if (npc.repathTimer <= 0 && typeof findAStarPath === "function") {
+      npc.repathTimer = 0.3;
+      npc.path = findAStarPath(npc.group.position, goalPos);
+      npc.pathIndex = 0;
+    }
+
+    let moved = false;
+    if (npc.path && npc.pathIndex < npc.path.length) {
+      const wp = npc.path[npc.pathIndex];
+      const dx = wp.x - npc.group.position.x;
+      const dz = wp.z - npc.group.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.4) {
+        npc.pathIndex++;
+      } else {
+        const step = Math.min(d, speed * dt);
+        npc.group.position.x += (dx / d) * step;
+        npc.group.position.z += (dz / d) * step;
+        npc.group.rotation.y = Math.atan2(dx, dz);
+        moved = true;
+      }
+    } else {
+      const dx = goalPos.x - npc.group.position.x;
+      const dz = goalPos.z - npc.group.position.z;
+      const step = Math.min(distToGoal - 1.15, speed * dt);
+      npc.group.position.x += (dx / distToGoal) * step;
+      npc.group.position.z += (dz / distToGoal) * step;
+      npc.group.rotation.y = Math.atan2(dx, dz);
+      moved = true;
+    }
+
+    if (moved && npc.scpType !== "scp173" && npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+      npc.walkPhase += dt * speed * 2.5;
+      const swing = Math.sin(npc.walkPhase) * 0.55;
+      npc.rig.leftLeg.hip.rotation.x = swing;
+      npc.rig.rightLeg.hip.rotation.x = -swing;
+    }
+
+    return distToGoal;
+  }
+
+  // =========================================================
+  // 4. INDIVIDUAL SCP AI BEHAVIORS (173, 096, 049, 457)
+  // =========================================================
+
+  // --- SCP-173: Freezes when watched; teleports/surges on blink or broken LOS ---
+  function updateSCP173(npc, dt) {
+    npc.hostile = false; // Override base human AI
+    const blinkOverlay = document.getElementById("blink-overlay");
+    const eyesClosed =
+      (blinkOverlay && parseFloat(blinkOverlay.style.opacity || "0") > 0.4) ||
+      (typeof blink_timer !== "undefined" && blink_timer <= 180);
+
+    const playerWatching = !eyesClosed && isPlayerLookingAtSCP(npc, 34.0, 0.48);
+
+    // Also check if any living human NPC is watching SCP-173
+    let npcWatching = false;
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const other = activeNPCs[i];
+      if (!other || other === npc || other.isDead || other.isSCP || other.isZombie) continue;
+      const dx = npc.group.position.x - other.group.position.x;
+      const dz = npc.group.position.z - other.group.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d <= 22.0) {
+        const dot = (Math.sin(other.group.rotation.y) * dx + Math.cos(other.group.rotation.y) * dz) / (d || 1);
+        if (dot > 0.55 && typeof hasLineOfSight === "function" && hasLineOfSight(other.group.position, npc.group.position)) {
+          npcWatching = true;
+          break;
+        }
+      }
+    }
+
+    if (playerWatching || npcWatching) {
+      npc.wasObservedLastFrame = true;
+      return;
+    }
+
+    if (npc.wasObservedLastFrame) {
+      npc.wasObservedLastFrame = false;
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast("*Concrete scraping echoes nearby...*", "#f59e0b");
+      }
+    }
+
+    const dist = moveSCPAlongAStar(npc, { x: Player_X, z: Player_Z }, 13.5, dt);
+    if (dist <= 1.85 && npc.attackCooldown <= 0 && !isDead) {
+      npc.attackCooldown = 1.5;
+      health = 0;
+      if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      if (typeof triggerPlayerDeath === "function") {
+        triggerPlayerDeath("Neck snapped by SCP-173.");
+      }
+    }
+  }
+
+  // --- SCP-096: Docile until face is seen (unless wearing SCRAMBLE_goggles) ---
+  function updateSCP096(npc, dt) {
+    npc.hostile = false; // Override base human AI
+    const wearingScramble =
+      (typeof hotbar_items !== "undefined" && hotbar_items.includes("SCRAMBLE_goggles")) ||
+      (typeof invetory !== "undefined" && invetory.includes("SCRAMBLE_goggles"));
+
+    if (npc.rageState === "docile") {
+      // Crouched weeping pose
+      if (npc.rig.leftArm && npc.rig.rightArm) {
+        npc.rig.leftArm.shoulder.rotation.x = -Math.PI * 0.72;
+        npc.rig.rightArm.shoulder.rotation.x = -Math.PI * 0.72;
+      }
+      // Check if player looks at SCP-096's face without SCRAMBLE goggles
+      if (!wearingScramble && isPlayerLookingAtSCP(npc, 28.0, 0.72)) {
+        npc.rageState = "triggered";
+        npc.rageWindupTimer = 4.5;
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast("⚠️ YOU SAW SCP-096'S FACE! RUN!", "#ef4444");
+        }
+      }
+      return;
+    }
+
+    if (npc.rageState === "triggered") {
+      // Screaming & shaking windup before charging
+      npc.rageWindupTimer -= dt;
+      npc.group.position.x += (Math.random() - 0.5) * 0.08;
+      if (npc.rig.jaw) npc.rig.jaw.visible = true;
+      if (npc.rig.leftArm && npc.rig.rightArm) {
+        npc.rig.leftArm.shoulder.rotation.x = -Math.PI * 0.85 + Math.sin(performance.now() * 0.03) * 0.25;
+        npc.rig.rightArm.shoulder.rotation.x = -Math.PI * 0.85 - Math.sin(performance.now() * 0.03) * 0.25;
+      }
+      if (npc.rageWindupTimer <= 0) {
+        npc.rageState = "enraged";
+      }
+      return;
+    }
+
+    // Enraged sprint charge (11.5 m/s)
+    if (npc.rig.leftArm && npc.rig.rightArm) {
+      npc.rig.leftArm.shoulder.rotation.x = -Math.PI * 0.45;
+      npc.rig.rightArm.shoulder.rotation.x = -Math.PI * 0.45;
+    }
+    const dist = moveSCPAlongAStar(npc, { x: Player_X, z: Player_Z }, 11.5, dt);
+    if (dist <= 1.9 && npc.attackCooldown <= 0 && !isDead) {
+      npc.attackCooldown = 1.2;
+      health = 0;
+      if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      if (typeof triggerPlayerDeath === "function") {
+        triggerPlayerDeath("Eliminated by SCP-096.");
+      }
+    }
+  }
+
+  // --- SCP-049: Stalks targets, kills on touch, and resurrects dead NPCs as zombies ---
+  function updateSCP049(npc, dt) {
+    npc.hostile = false; // Override base human AI
+
+    // Check if there is a nearby dead human NPC to resurrect into an SCP-049-2 zombie
+    let corpse = null;
+    let bestCorpseDist = 14.0;
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const other = activeNPCs[i];
+      if (!other || other === npc || !other.isDead || other.isSCP || other.resurrectedBy049) continue;
+      const d = Math.hypot(other.group.position.x - npc.group.position.x, other.group.position.z - npc.group.position.z);
+      if (d < bestCorpseDist) {
+        bestCorpseDist = d;
+        corpse = other;
+      }
+    }
+
+    if (corpse) {
+      const d = moveSCPAlongAStar(npc, corpse.group.position, 3.1, dt);
+      if (d <= 1.65) {
+        corpse.resurrectedBy049 = true;
+        corpse.isDead = false;
+        corpse.isZombie = true;
+        corpse.hostile = true;
+        corpse.health = 120;
+        corpse.group.rotation.z = 0;
+        corpse.group.position.y = 0;
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast(`🩺 SCP-049 cured ${corpse.id} into SCP-049-2!`, "#a855f7");
+        }
+      }
+      return;
+    }
+
+    // Otherwise pursue the player with outstretched hand
+    if (npc.rig.rightArm) {
+      npc.rig.rightArm.shoulder.rotation.x = -Math.PI * 0.42;
+    }
+    const dist = moveSCPAlongAStar(npc, { x: Player_X, z: Player_Z }, 3.4, dt);
+    if (dist <= 1.75 && npc.attackCooldown <= 0 && !isDead) {
+      npc.attackCooldown = 1.5;
+      health = 0;
+      if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      if (typeof triggerPlayerDeath === "function") {
+        triggerPlayerDeath("Cured of the Pestilence by SCP-049.");
+      }
+    }
+  }
+
+  // --- SCP-457: Burning Man with thermal aura damage & ignition ---
+  function updateSCP457(npc, dt) {
+    npc.hostile = false; // Override base human AI
+
+    // Flicker flame light & crown
+    if (npc.rig.fireLight) {
+      npc.rig.fireLight.intensity = 2.1 + Math.sin(performance.now() * 0.025) * 0.5;
+    }
+    if (npc.rig.crownFlame) {
+      npc.rig.crownFlame.scale.y = 0.85 + Math.sin(performance.now() * 0.03) * 0.25;
+    }
+
+    const dist = moveSCPAlongAStar(npc, { x: Player_X, z: Player_Z }, 3.6, dt);
+
+    // Thermal aura burns player within 3.8 meters
+    if (dist <= 3.8 && !isDead) {
+      health = Math.max(0, health - 14 * dt);
+      if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      if (health <= 0 && typeof triggerPlayerDeath === "function") {
+        triggerPlayerDeath("Incinerated by SCP-457.");
+      }
+    }
+  }
+
+  // =========================================================
+  // 5. PER-FRAME ENGINE HOOK
+  // =========================================================
+  function updateAllSCPs(dt) {
+    if (!Array.isArray(activeNPCs)) return;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || !npc.isSCP || npc.isDead) continue;
+
+      npc.attackCooldown = Math.max(0, (npc.attackCooldown || 0) - dt);
+
+      switch (npc.scpType) {
+        case "scp173":
+          updateSCP173(npc, dt);
+          break;
+        case "scp096":
+          updateSCP096(npc, dt);
+          break;
+        case "scp049":
+          updateSCP049(npc, dt);
+          break;
+        case "scp457":
+          updateSCP457(npc, dt);
+          break;
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateAllSCPs);
+  }
+})();
