@@ -846,10 +846,10 @@ window.init_CDCZ = function (container, scene, registerCollider, spawnNPC, regis
   alarmBeaconLight.position.set(0, 4.8, -20.0);
   container.add(alarmBeaconLight);
 
-  function updateYellowLineTermination(dt) {
+    function updateYellowLineTermination(dt) {
     if (typeof Player_Z === "undefined" || typeof Player_X === "undefined") return;
+    if (typeof window.isHandsUp !== "undefined" && window.isHandsUp) return;
 
-    // Check if player is a Class-D and stepped past the yellow security line (Z < -18.5 inside atrium)
     const currentRole = typeof Player !== "undefined" ? Player : "Class-D";
     const isClassD = currentRole === "Class-D" || currentRole === "classD";
     const crossedLine = isClassD && Player_Z < YELLOW_LINE_Z && Math.abs(Player_X) < 14.0;
@@ -859,58 +859,24 @@ window.init_CDCZ = function (container, scene, registerCollider, spawnNPC, regis
         yellowLineBreached = true;
         yellowLineMesh.material.emissive = new THREE.Color(0xff2200);
         yellowLineMesh.material.emissiveIntensity = 1.6;
-        console.warn("[SECURITY ALERT] Class-D crossed the Yellow Line! Guards authorized to terminate!");
       }
-
-      // Pulse red checkpoint alarm light
       alarmBeaconLight.intensity = 2.0 + Math.sin(performance.now() * 0.015) * 1.5;
-      fireCooldown -= dt;
 
       for (let i = 0; i < cdczGuards.length; i++) {
         const g = cdczGuards[i];
-        if (!g || !g.group) continue;
-
-        // Override guard AI to pursue and terminate the Class-D
+        if (!g || !g.group || g.isDead) continue;
+        g.hostile = true;
         g.objective = "terminate_classD";
-        g.thought = "⚠️ CLASS-D CROSSED YELLOW LINE! TERMINATING!";
-        g.targetPos = new THREE.Vector3(Player_X, 0, Player_Z);
-        g.path = [new THREE.Vector3(Player_X, 0, Player_Z)];
-        g.pathIndex = 0;
-
-        const dist = Math.hypot(Player_X - g.group.position.x, Player_Z - g.group.position.z);
-
-        // Guards deal lethal damage when within firing/engagement range
-        if (fireCooldown <= 0 && dist < 14.0 && typeof health !== "undefined" && health > 0) {
-          health = Math.max(0, health - 18);
-          if (typeof updatePlayerHUD === "function") {
-            updatePlayerHUD();
-          }
-          if (health <= 0) {
-            g.thought = "Target terminated.";
-            console.error("[TERMINATED] You were terminated by CDCZ Security for crossing the yellow line!");
-          }
-        }
-      }
-
-      if (fireCooldown <= 0) {
-        fireCooldown = 0.65; // Rate of fire tick
+        g.thought = "CLASS-D CROSSED YELLOW LINE! ENGAGING!";
       }
     } else if (yellowLineBreached) {
-      // Player retreated back behind the yellow line: stand down to normal patrol
       yellowLineBreached = false;
-      yellowLineMesh.material.emissive = new THREE.Color(0x000000);
-      yellowLineMesh.material.emissiveIntensity = 0;
+      yellowLineMesh.material.emissive = new THREE.Color(0xfacc15);
+      yellowLineMesh.material.emissiveIntensity = 0.35;
       alarmBeaconLight.intensity = 0;
-
-      for (let i = 0; i < cdczGuards.length; i++) {
-        const g = cdczGuards[i];
-        if (!g) continue;
-        g.objective = i < 2 ? "check_checkpoint" : "patrol_sector";
-        g.thought = "Class-D back behind yellow line. Holding fire.";
-        g.path = [];
-      }
     }
   }
+
 
   // =========================================================================
   // 8. PER-FRAME ANIMATION: CELL DOORS, SEATING LOCK, YELLOW LINE & BASKETBALL
