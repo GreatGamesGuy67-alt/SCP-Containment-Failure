@@ -3733,3 +3733,225 @@ requestAnimationFrame(GameLoop);
     window.registerEngineFrameHook(updatePart4Frame);
   }
 })();
+/*=========================================================/
+/========[ SCP-008 OUTBREAK & ZOMBIE INFECTION ]===========/
+/=========================================================*/
+
+(function () {
+  "use strict";
+
+  const ZOMBIE_HIT_INFECTION_CHANCE = 0.15; // 15% chance per zombie melee strike
+
+  // =========================================================
+  // 1. CONVERT AN NPC INTO AN SCP-008 ZOMBIE INSTANCE
+  // =========================================================
+
+  function turnNPCIntoZombie(npc) {
+    if (!npc || npc.isDead || npc.isZombie) return;
+    npc.isZombie = true;
+    npc.infected008 = true;
+    npc.hostile = true;
+    npc.stealthPacified = false;
+    npc.objective = "infect_targets";
+    npc.health = Math.max(npc.health, 130);
+    npc.maxHealth = 130;
+    npc.zombieAttackCooldown = 0;
+
+    // Tint exposed skin sickly necrotic green & add crimson blood/prion eyes
+    if (npc.group) {
+      npc.group.traverse((obj) => {
+        if (obj.isMesh && obj.material && obj.material.color) {
+          const hex = obj.material.color.getHex();
+          // Skin tone 0xf1c27d -> necrotic green
+          if (hex === 0xf1c27d) {
+            obj.material = obj.material.clone();
+            obj.material.color.setHex(0x65a30d);
+            obj.material.roughness = 0.85;
+          }
+          // Dark eyes -> glowing crimson infected eyes
+          if (hex === 0x0f172a && obj.geometry && obj.geometry.parameters && obj.geometry.parameters.width < 0.06) {
+            obj.material = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+          }
+        }
+      });
+    }
+
+    // Outstretched zombie arms pose
+    if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+      npc.rig.leftArm.shoulder.rotation.x = -Math.PI * 0.48;
+      npc.rig.rightArm.shoulder.rotation.x = -Math.PI * 0.48;
+    }
+
+    window.showStatusToast(`☣️ ${npc.id} mutated into an SCP-008 instance!`, "#dc2626");
+  }
+
+  // Support direct spawning via spawnNPC("scp008", x, y, z)
+  if (typeof window.spawnNPC === "function") {
+    const origSpawnNPC = window.spawnNPC;
+    window.spawnNPC = function (roleKey, x, y, z, options) {
+      const isDirect008 = String(roleKey || "").toLowerCase() === "scp008";
+      const actualRole = isDirect008 ? "classD" : roleKey;
+      const npc = origSpawnNPC.call(this, actualRole, x, y, z, options);
+      if (npc && (isDirect008 || (options && options.isZombie))) {
+        npc.id = (options && options.name) || `SCP-008-1 (${activeNPCs.length})`;
+        turnNPCIntoZombie(npc);
+      }
+      return npc;
+    };
+  }
+
+  // =========================================================
+  // 2. HIT NPC WITH 008STAINED_VIAL TO INFECT THEM
+  // =========================================================
+
+  const vialRay = new THREE.Raycaster();
+
+  window.addEventListener(
+    "mousedown",
+    function (e) {
+      if (e.button !== 0) return;
+      if (typeof isDead !== "undefined" && isDead) return;
+      if (typeof isMenuOpen !== "undefined" && isMenuOpen) return;
+      if (typeof isChatOpen !== "undefined" && isChatOpen) return;
+      if (document.pointerLockElement !== canvas) return;
+
+      const activeItem =
+        typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+          ? hotbar_items[item_held]
+          : null;
+
+      if (activeItem !== "008stained_vial") return;
+
+      // Check if an NPC is directly in front of player within melee reach (2.5m)
+      const forward = new THREE.Vector3(-Math.sin(Player_Yaw), 0, -Math.cos(Player_Yaw)).normalize();
+      let targetNPC = null;
+      let bestDist = 2.6;
+
+      for (let i = 0; i < activeNPCs.length; i++) {
+        const npc = activeNPCs[i];
+        if (!npc || npc.isDead) continue;
+        const dx = npc.group.position.x - Player_X;
+        const dz = npc.group.position.z - Player_Z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= bestDist) {
+          const dir = new THREE.Vector3(dx, 0, dz).normalize();
+          if (forward.dot(dir) > 0.52) {
+            bestDist = dist;
+            targetNPC = npc;
+          }
+        }
+      }
+
+      // If aiming at an NPC, smash/inject the vial onto them instead of drinking it yourself!
+      if (targetNPC) {
+        e.stopImmediatePropagation();
+
+        // Consume the vial from active slot
+        hotbar_items[item_held] = item_held === 0 && Player === "classD" ? "fists" : null;
+        if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+        if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+
+        targetNPC.infected008 = true;
+        targetNPC.infectionTimer = 4.0; // Mutates 4 seconds after exposure
+        targetNPC.hostile = true;
+        window.showStatusToast(`🧪 Struck ${targetNPC.id} with SCP-008 vial!`, "#ef4444");
+
+        if (typeof window.alertGuardsInLineOfSight === "function") {
+          window.alertGuardsInLineOfSight(targetNPC);
+        }
+      }
+    },
+    true // Capture phase so it intercepts before self-consume in Part 2
+  );
+
+  // =========================================================
+  // 3. ZOMBIE AI, 15% HIT INFECTION CHANCE & NPC SPREAD
+  // =========================================================
+
+  function updateSCP008Zombies(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (!Array.isArray(activeNPCs)) return;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isDead) continue;
+
+      // Countdown to mutation after vial hit or zombie bite
+      if (npc.infected008 && !npc.isZombie) {
+        npc.infectionTimer = (npc.infectionTimer || 5.0) - dt;
+        if (npc.infectionTimer <= 0) {
+          turnNPCIntoZombie(npc);
+        }
+        continue;
+      }
+
+      if (!npc.isZombie) continue;
+
+      // Keep outstretched zombie arms locked while shambling
+      if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+        const lurch = Math.sin(performance.now() * 0.008 + i) * 0.14;
+        npc.rig.leftArm.shoulder.rotation.x = -Math.PI * 0.48 + lurch;
+        npc.rig.rightArm.shoulder.rotation.x = -Math.PI * 0.48 - lurch;
+      }
+
+      npc.zombieAttackCooldown = Math.max(0, (npc.zombieAttackCooldown || 0) - dt);
+
+      // 1. Check melee strike against Player (15% chance to infect with Scp008)
+      const distToPlayer = Math.hypot(Player_X - npc.group.position.x, Player_Z - npc.group.position.z);
+      if (distToPlayer <= 2.15 && npc.zombieAttackCooldown <= 0 && hasLineOfSight(npc.group.position, { x: Player_X, z: Player_Z })) {
+        npc.zombieAttackCooldown = 1.65;
+
+        // Roll 15% infection chance on hit
+        if (Math.random() < ZOMBIE_HIT_INFECTION_CHANCE) {
+          const alreadyInfected = active_effects.some((ef) => ef.name === "Scp008");
+          if (!alreadyInfected && typeof applyStatusEffect === "function") {
+            applyStatusEffect("Scp008", 1, 90);
+            window.showStatusToast("☣️ Scratched by SCP-008 — YOU ARE INFECTED!", "#dc2626");
+          } else if (alreadyInfected) {
+            const ef = active_effects.find((x) => x.name === "Scp008");
+            if (ef) ef.stageProgress = (ef.stageProgress || 0) + 4.0;
+          }
+        }
+      }
+
+      // 2. Allow zombies to also attack & infect nearby living human NPCs (15% chance)
+      let nearestHuman = null;
+      let nearestDist = 14.0;
+      for (let j = 0; j < activeNPCs.length; j++) {
+        const other = activeNPCs[j];
+        if (!other || other.isDead || other.isZombie || other.infected008) continue;
+        const d = Math.hypot(other.group.position.x - npc.group.position.x, other.group.position.z - npc.group.position.z);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestHuman = other;
+        }
+      }
+
+      if (nearestHuman && nearestDist < distToPlayer) {
+        npc.hostile = true;
+        if (nearestDist > 1.5) {
+          if (npc.repathTimer <= 0 && typeof findAStarPath === "function") {
+            npc.repathTimer = 0.5;
+            npc.path = findAStarPath(npc.group.position, nearestHuman.group.position);
+            npc.pathIndex = 0;
+          }
+        } else if (npc.zombieAttackCooldown <= 0) {
+          npc.zombieAttackCooldown = 1.65;
+          nearestHuman.health = Math.max(0, nearestHuman.health - 18);
+          nearestHuman.hostile = true;
+          if (Math.random() < ZOMBIE_HIT_INFECTION_CHANCE) {
+            nearestHuman.infected008 = true;
+            nearestHuman.infectionTimer = 6.0;
+          }
+          if (nearestHuman.health <= 0 && typeof window.defeatNPC === "function") {
+            window.defeatNPC(nearestHuman);
+          }
+        }
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateSCP008Zombies);
+  }
+})();
