@@ -5282,6 +5282,32 @@ window.addEventListener("keydown", function (e) {
   // =========================================================
   // 3. SHARED LINE-OF-SIGHT & MOVEMENT HELPERS
   // =========================================================
+    const scpCheckRay = new THREE.Raycaster();
+  const scpViewFrustum = new THREE.Frustum();
+  const scpProjMatrix = new THREE.Matrix4();
+
+  function hasClearVisualLOS(fromVec3, toVec3) {
+    if (!Array.isArray(window.mapColliders) || window.mapColliders.length === 0) return true;
+    const dir = new THREE.Vector3().subVectors(toVec3, fromVec3);
+    const dist = dir.length();
+    if (dist < 0.25) return true;
+
+    scpCheckRay.set(fromVec3, dir.normalize());
+    scpCheckRay.far = dist - 0.2;
+
+    const opaqueWalls = [];
+    for (let i = 0; i < window.mapColliders.length; i++) {
+      const c = window.mapColliders[i];
+      if (!c || (c.position && c.position.y < -2.0)) continue;
+      if (c.material && c.material.transparent && c.material.opacity < 0.75) continue;
+      const b = new THREE.Box3().setFromObject(c);
+      if (b.max.y < 0.8 || b.min.y > 2.1) continue;
+      opaqueWalls.push(c);
+    }
+
+    return scpCheckRay.intersectObjects(opaqueWalls, true).length === 0;
+  }
+
   function isPlayerLookingAtSCP(npc, maxDist, minDot) {
     if (typeof isDead !== "undefined" && isDead) return false;
     const dx = npc.group.position.x - Player_X;
@@ -5289,15 +5315,43 @@ window.addEventListener("keydown", function (e) {
     const dist = Math.hypot(dx, dz);
     if (dist > maxDist) return false;
 
-    const camForwardX = -Math.sin(Player_Yaw);
-    const camForwardZ = -Math.cos(Player_Yaw);
-    const dot = (camForwardX * dx + camForwardZ * dz) / (dist || 1);
-    if (dot < minDot) return false;
-
-    if (typeof hasLineOfSight === "function") {
-      return hasLineOfSight({ x: Player_X, z: Player_Z }, npc.group.position);
+    let inCameraView = false;
+    if (typeof camera !== "undefined" && camera) {
+      camera.updateMatrixWorld();
+      scpProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      scpViewFrustum.setFromProjectionMatrix(scpProjMatrix);
+      const npcBox = new THREE.Box3().setFromObject(npc.group);
+      npcBox.expandByScalar(0.18);
+      inCameraView = scpViewFrustum.intersectsBox(npcBox);
     }
-    return true;
+
+    if (!inCameraView) {
+      const camForwardX = -Math.sin(Player_Yaw);
+      const camForwardZ = -Math.cos(Player_Yaw);
+      const dot = (camForwardX * dx + camForwardZ * dz) / (dist || 1);
+      if (dot < minDot) return false;
+    }
+
+    const eyePos = new THREE.Vector3(Player_X, (typeof Player_Y !== "undefined" ? Player_Y : 0) + 1.55, Player_Z);
+    const nx = npc.group.position.x;
+    const ny = npc.group.position.y;
+    const nz = npc.group.position.z;
+
+    const targetPoints = [
+      new THREE.Vector3(nx, ny + 1.95, nz),
+      new THREE.Vector3(nx, ny + 1.25, nz),
+      new THREE.Vector3(nx - 0.25, ny + 1.4, nz),
+      new THREE.Vector3(nx + 0.25, ny + 1.4, nz),
+      new THREE.Vector3(nx, ny + 1.4, nz - 0.25),
+      new THREE.Vector3(nx, ny + 1.4, nz + 0.25)
+    ];
+
+    for (let i = 0; i < targetPoints.length; i++) {
+      if (hasClearVisualLOS(eyePos, targetPoints[i])) {
+        return true;
+      }
+    }
+    return false;
   }
 
     function moveSCPAlongAStar(npc, goalPos, speed, dt) {
