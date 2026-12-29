@@ -2233,4 +2233,545 @@ function init() {
   rebuildLocalPlayerRig();
   requestAnimationFrame(GameLoop);
 }
+/* ============================================================================
+   SCP CONTAINMENT FAILURE - ENGINE PART 3 (STANDALONE ADD-ON)
+   - [0] Key Quick Menu (Hands Up, Surrender, Chat Closest NPC, Check Inventory)
+   - Hands-Up Animation & Posture (Pacifies nearby Guards/MTF to save your life)
+   - Physical Guard/MTF Approach, Master Cuffing & Escort to CDCZ Cell
+   Paste this at the very bottom of script.js (after Part 1 & Part 2)
+   ============================================================================ */
+
+(function initSurrenderEscortAndQuickMenu() {
+  const ARRESTING_ROLES = new Set([
+    "guard",
+    "MTF",
+    "epsillion11",
+    "NU-7",
+    "aplha1",
+    "beta7"
+  ]);
+
+  // CDCZ cell interiors and hallway spots right outside each cell door
+  const CDCZ_CELL_DESTINATIONS = [
+    { cell: { x: -10.4, y: 0, z: 2.0, yaw: 0 }, outsideDoor: { x: -6.8, y: 0, z: 2.0 }, doorX: -8.3, doorZ: 2.0 },
+    { cell: { x: -10.4, y: 0, z: -2.0, yaw: 0 }, outsideDoor: { x: -6.8, y: 0, z: -2.0 }, doorX: -8.3, doorZ: -2.0 },
+    { cell: { x: -10.4, y: 0, z: -6.0, yaw: 0 }, outsideDoor: { x: -6.8, y: 0, z: -6.0 }, doorX: -8.3, doorZ: -6.0 },
+    { cell: { x: 10.4, y: 0, z: 2.0, yaw: Math.PI }, outsideDoor: { x: 6.8, y: 0, z: 2.0 }, doorX: 8.3, doorZ: 2.0 },
+    { cell: { x: 10.4, y: 0, z: -2.0, yaw: Math.PI }, outsideDoor: { x: 6.8, y: 0, z: -2.0 }, doorX: 8.3, doorZ: -2.0 },
+    { cell: { x: 10.4, y: 0, z: -6.0, yaw: Math.PI }, outsideDoor: { x: 6.8, y: 0, z: -6.0 }, doorX: 8.3, doorZ: -6.0 }
+  ];
+
+  // State flags
+  let isHandsUp = false;
+  let isQuickMenuOpen = false;
+  let arrestState = null; // null | { phase: "approaching"|"cuffing"|"escorting", officer, targetDest, timer, confiscated }
+  let cuffVisualGroup = null;
+  let quickMenuOverlay = null;
+
+  /* --------------------------------------------------------------------------
+     1. HANDS-UP ANIMATION & LIFE-SAVING PACIFICATION
+     -------------------------------------------------------------------------- */
+  function setHandsUpState(active) {
+    if (isDead || isMenuOpen) return;
+    if (arrestState && arrestState.phase !== "approaching" && !active) return; // Can't lower hands once cuffed
+    isHandsUp = !!active;
+
+    if (isHandsUp) {
+      // Lower/stow active weapon back to fists posture visually & pacify nearby Guards/MTF
+      if (typeof activeNPCs !== "undefined" && Array.isArray(activeNPCs)) {
+        for (let i = 0; i < activeNPCs.length; i++) {
+          const npc = activeNPCs[i];
+          if (npc.isDead || !ARRESTING_ROLES.has(npc.role)) continue;
+          const dist = Math.hypot(npc.group.position.x - Player_X, npc.group.position.z - Player_Z);
+          if (dist <= 18.0) {
+            npc.hostile = false;
+            npc.objective = "watch_classD";
+            npc.thought = "Subject has hands raised. Holding fire.";
+          }
+        }
+      }
+      showStatusToast("🙌 HANDS RAISED — Security holding fire. Use [0] -> Surrender to comply.", "#38bdf8");
+    } else {
+      showStatusToast("Hands lowered.", "#94a3b8");
+    }
+    if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+  }
+  window.setHandsUpState = setHandsUpState;
+
+  function applyHandsUpAndCuffPose() {
+    if (!playerRig) return;
+
+    if (isHandsUp || arrestState) {
+      // Raise first-person hands up into camera view
+      if (typeof fistsViewGroup !== "undefined") {
+        fistsViewGroup.visible = !isMenuOpen && !isDead;
+        if (typeof heldItemViewGroup !== "undefined") heldItemViewGroup.visible = false;
+      }
+      if (typeof leftFistMesh !== "undefined" && typeof rightFistMesh !== "undefined") {
+        if (arrestState && (arrestState.phase === "cuffing" || arrestState.phase === "escorting")) {
+          // Master-cuffed wrist posture in front of player
+          leftFistMesh.position.set(-0.09, -0.14, -0.38);
+          rightFistMesh.position.set(0.09, -0.14, -0.38);
+          leftFistMesh.rotation.set(0.2, 0, -0.35);
+          rightFistMesh.rotation.set(0.2, 0, 0.35);
+          ensureCuffVisual(true);
+        } else {
+          // Open palms / hands raised high on sides of view
+          const sway = Math.sin(performance.now() * 0.004) * 0.012;
+          leftFistMesh.position.set(-0.28, 0.06 + sway, -0.36);
+          rightFistMesh.position.set(0.28, 0.06 - sway, -0.36);
+          leftFistMesh.rotation.set(-0.4, 0, 0.25);
+          rightFistMesh.rotation.set(-0.4, 0, -0.25);
+          ensureCuffVisual(false);
+        }
+      }
+
+      // Also pose the 3rd-person rig arms up
+      if (playerRig.leftArm && playerRig.rightArm) {
+        playerRig.leftArm.shoulder.rotation.x = -Math.PI * 0.85;
+        playerRig.rightArm.shoulder.rotation.x = -Math.PI * 0.85;
+      }
+    } else {
+      ensureCuffVisual(false);
+      if (typeof leftFistMesh !== "undefined" && typeof rightFistMesh !== "undefined") {
+        leftFistMesh.rotation.set(0, 0, 0);
+        rightFistMesh.rotation.set(0, 0, 0);
+      }
+    }
+  }
+
+  function ensureCuffVisual(visible) {
+    if (!cuffVisualGroup && typeof cameraHolder !== "undefined") {
+      cuffVisualGroup = new THREE.Group();
+      const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.25 });
+      const leftCuff = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.012, 8, 16), steelMat);
+      leftCuff.position.set(-0.09, -0.14, -0.38);
+      leftCuff.rotation.x = Math.PI / 2;
+      const rightCuff = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.012, 8, 16), steelMat);
+      rightCuff.position.set(0.09, -0.14, -0.38);
+      rightCuff.rotation.x = Math.PI / 2;
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.14, 8), steelMat);
+      chain.position.set(0, -0.14, -0.38);
+      chain.rotation.z = Math.PI / 2;
+      cuffVisualGroup.add(leftCuff, rightCuff, chain);
+      cameraHolder.add(cuffVisualGroup);
+    }
+    if (cuffVisualGroup) cuffVisualGroup.visible = !!visible;
+  }
+
+  /* --------------------------------------------------------------------------
+     2. CONTRABAND CONFISCATION & TOAST BANNER
+     -------------------------------------------------------------------------- */
+  function confiscatePlayerContraband() {
+    const confiscated = [];
+    if (Array.isArray(hotbar_items)) {
+      for (let i = 0; i < hotbar_items.length; i++) {
+        const item = hotbar_items[i];
+        if (item && typeof isContrabandItem === "function" && isContrabandItem(item)) {
+          confiscated.push(item);
+          hotbar_items[i] = null;
+        }
+      }
+    }
+    if (Array.isArray(invetory)) {
+      for (let i = 0; i < invetory.length; i++) {
+        const item = invetory[i];
+        if (item && typeof isContrabandItem === "function" && isContrabandItem(item)) {
+          confiscated.push(item);
+          invetory[i] = null;
+        }
+      }
+    }
+    return confiscated;
+  }
+
+  function showStatusToast(htmlMsg, borderColor = "#f59e0b") {
+    let banner = document.getElementById("arrest-status-banner");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "arrest-status-banner";
+      banner.style.cssText =
+        "position:fixed;top:18%;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.94);" +
+        "border:2px solid #f59e0b;border-radius:8px;padding:12px 20px;color:#f8fafc;font-family:'Segoe UI',sans-serif;" +
+        "font-size:13px;font-weight:bold;text-align:center;z-index:115;box-shadow:0 8px 30px rgba(0,0,0,0.75);" +
+        "pointer-events:none;transition:opacity 0.25s ease;";
+      document.body.appendChild(banner);
+    }
+    banner.style.borderColor = borderColor;
+    banner.innerHTML = htmlMsg;
+    banner.style.opacity = "1";
+    banner.style.display = "block";
+
+    clearTimeout(banner._hideTimer);
+    banner._hideTimer = setTimeout(() => {
+      banner.style.opacity = "0";
+      setTimeout(() => { banner.style.display = "none"; }, 260);
+    }, 3400);
+  }
+
+  /* --------------------------------------------------------------------------
+     3. PHYSICAL GUARD/MTF WALK-UP, MASTER CUFFING & ESCORT TO CDCZ CELL
+     -------------------------------------------------------------------------- */
+  function findNearestArrestingOfficer(maxDist = 28.0) {
+    if (!Array.isArray(activeNPCs)) return null;
+    let best = null;
+    let bestD = maxDist;
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (npc.isDead || !ARRESTING_ROLES.has(npc.role)) continue;
+      const d = Math.hypot(npc.group.position.x - Player_X, npc.group.position.z - Player_Z);
+      if (d < bestD) {
+        bestD = d;
+        best = npc;
+      }
+    }
+    return best;
+  }
+
+  function startSurrenderSequence(specificNPC = null) {
+    if (isDead || isMenuOpen || arrestState) return;
+    const officer = specificNPC && ARRESTING_ROLES.has(specificNPC.role)
+      ? specificNPC
+      : findNearestArrestingOfficer(30.0);
+
+    if (!officer) {
+      showStatusToast("No Guard or MTF unit nearby to surrender to!", "#ef4444");
+      return;
+    }
+
+    // Automatically raise hands & stand down all Guards/MTF
+    setHandsUpState(true);
+    if (typeof closeNPCChat === "function") closeNPCChat();
+    if (typeof closeInventoryModal === "function") closeInventoryModal();
+    if (typeof closeCorpseLootModal === "function") closeCorpseLootModal();
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (ARRESTING_ROLES.has(npc.role)) {
+        npc.hostile = false;
+        npc.followPlayer = false;
+        npc.timedFollowTimer = 0;
+        npc.timedStayTimer = 0;
+      }
+    }
+
+    officer.objective = "escort_duty";
+    officer.thought = "Approaching surrendering subject with master cuffs.";
+    if (typeof findAStarPath === "function") {
+      officer.path = findAStarPath(officer.group.position, new THREE.Vector3(Player_X, 0, Player_Z));
+      officer.pathIndex = 0;
+    }
+
+    arrestState = {
+      phase: "approaching",
+      officer,
+      targetDest: CDCZ_CELL_DESTINATIONS[Math.floor(Math.random() * CDCZ_CELL_DESTINATIONS.length)],
+      timer: 0,
+      confiscated: []
+    };
+
+    showStatusToast(
+      `✋ SURRENDERING TO ${officer.id} (${officer.role.toUpperCase()})<br><span style="font-size:11px;color:#cbd5e1;">Stay still while the officer walks up to cuff you...</span>`,
+      "#f59e0b"
+    );
+  }
+  window.startSurrenderSequence = startSurrenderSequence;
+
+  function toggleNearestCellDoor(doorX, doorZ, shouldOpen) {
+    if (!Array.isArray(window.mapInteractables)) return;
+    let bestDoor = null;
+    let bestD = 3.5;
+    for (let i = 0; i < window.mapInteractables.length; i++) {
+      const obj = window.mapInteractables[i];
+      if (!obj || !obj.userData || typeof obj.userData.onInteract !== "function") continue;
+      const d = Math.hypot(obj.position.x - doorX, obj.position.z - doorZ);
+      if (d < bestD) {
+        bestD = d;
+        bestDoor = obj;
+      }
+    }
+    if (bestDoor) {
+      const currentlyOpen = !!bestDoor.userData.isOpen;
+      if (currentlyOpen !== shouldOpen) {
+        bestDoor.userData.onInteract(bestDoor);
+      }
+    }
+  }
+
+  function updateArrestAndEscort(dt) {
+    applyHandsUpAndCuffPose();
+    if (!arrestState || isDead) return;
+
+    const { officer, targetDest } = arrestState;
+    if (!officer || officer.isDead) {
+      // Officer died mid-arrest; release player
+      arrestState = null;
+      ensureCuffVisual(false);
+      showStatusToast("Escorting officer incapacitated! You are free.", "#4ade80");
+      return;
+    }
+
+    // Keep all other guards peaceful during escort
+    officer.hostile = false;
+
+    if (arrestState.phase === "approaching") {
+      const dx = Player_X - officer.group.position.x;
+      const dz = Player_Z - officer.group.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist > 1.35) {
+        // Walk officer straight toward player
+        const step = Math.min(dist - 1.1, 3.1 * dt);
+        officer.group.position.x += (dx / dist) * step;
+        officer.group.position.z += (dz / dist) * step;
+        officer.group.rotation.y = Math.atan2(dx, dz);
+        officer.walkCycle += dt * 8;
+        const sw = Math.sin(officer.walkCycle) * 0.45;
+        officer.rig.leftLeg.hip.rotation.x = sw;
+        officer.rig.rightLeg.hip.rotation.x = -sw;
+      } else {
+        // Reached player -> begin Master Cuffing phase
+        arrestState.phase = "cuffing";
+        arrestState.timer = 1.6;
+        officer.group.rotation.y = Math.atan2(dx, dz);
+        officer.rig.rightArm.shoulder.rotation.x = -1.1;
+        officer.rig.leftArm.shoulder.rotation.x = -1.1;
+
+        arrestState.confiscated = confiscatePlayerContraband();
+        item_held = 0;
+        if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+
+        const seizedMsg = arrestState.confiscated.length > 0
+          ? `Seized contraband: <span style="color:#f87171;">${arrestState.confiscated.join(", ")}</span>`
+          : "No contraband found.";
+        showStatusToast(
+          `⛓️ MASTER CUFFS APPLIED BY ${officer.id}<br><span style="font-size:11px;color:#cbd5e1;">${seizedMsg} — Escorting to CDCZ Cell...</span>`,
+          "#f97316"
+        );
+      }
+    } else if (arrestState.phase === "cuffing") {
+      arrestState.timer -= dt;
+      if (arrestState.timer <= 0) {
+        // Transition to CDCZ if player was in another sector (e.g. Sector 1), then start physical walk to cell
+        if (current_map !== "CDCZ" && typeof SwitchSector === "function") {
+          SwitchSector("CDCZ", 0, 0, -14.5, 0);
+          // Re-acquire a CDCZ guard to complete the cell walk
+          const cdczGuard = findNearestArrestingOfficer(35.0);
+          if (cdczGuard) {
+            arrestState.officer = cdczGuard;
+            cdczGuard.group.position.set(1.2, 0, -14.5);
+          }
+        }
+
+        const activeOff = arrestState.officer;
+        if (activeOff && typeof findAStarPath === "function") {
+          activeOff.path = findAStarPath(
+            activeOff.group.position,
+            new THREE.Vector3(targetDest.outsideDoor.x, 0, targetDest.outsideDoor.z)
+          );
+          activeOff.pathIndex = 0;
+        }
+        arrestState.phase = "escorting";
+      }
+    } else if (arrestState.phase === "escorting") {
+      const activeOff = arrestState.officer;
+      const goalX = targetDest.outsideDoor.x;
+      const goalZ = targetDest.outsideDoor.z;
+      const dGoal = Math.hypot(goalX - activeOff.group.position.x, goalZ - activeOff.group.position.z);
+
+      if (dGoal > 0.65) {
+        // Officer walks along path and pulls cuffed player behind them
+        let wpX = goalX;
+        let wpZ = goalZ;
+        if (activeOff.path && activeOff.pathIndex < activeOff.path.length) {
+          const wp = activeOff.path[activeOff.pathIndex];
+          wpX = wp.x;
+          wpZ = wp.z;
+          if (Math.hypot(wpX - activeOff.group.position.x, wpZ - activeOff.group.position.z) < 0.45) {
+            activeOff.pathIndex++;
+          }
+        }
+
+        const vx = wpX - activeOff.group.position.x;
+        const vz = wpZ - activeOff.group.position.z;
+        const vLen = Math.hypot(vx, vz) || 1;
+        const moveStep = 2.65 * dt;
+        activeOff.group.position.x += (vx / vLen) * moveStep;
+        activeOff.group.position.z += (vz / vLen) * moveStep;
+        activeOff.group.rotation.y = Math.atan2(vx, vz);
+
+        // Escort player smoothly 1.15m behind the officer
+        const followX = activeOff.group.position.x - (vx / vLen) * 1.15;
+        const followZ = activeOff.group.position.z - (vz / vLen) * 1.15;
+        Player_X += (followX - Player_X) * Math.min(1, dt * 8);
+        Player_Z += (followZ - Player_Z) * Math.min(1, dt * 8);
+        playerYaw = Math.atan2(-(vx / vLen), -(vz / vLen));
+
+        if (typeof cameraHolder !== "undefined") {
+          cameraHolder.position.set(Player_X, Player_Y + 1.66, Player_Z);
+          cameraHolder.rotation.order = "YXZ";
+          cameraHolder.rotation.y = playerYaw;
+          cameraHolder.rotation.x = 0;
+        }
+        if (playerRig) {
+          playerRig.root.position.set(Player_X, Player_Y, Player_Z);
+          playerRig.root.rotation.y = playerYaw;
+        }
+      } else {
+        // Arrived outside the CDCZ cell: open cell door, place Class-D inside, uncuff & close door!
+        toggleNearestCellDoor(targetDest.doorX, targetDest.doorZ, true);
+
+        if (Player !== "classD") {
+          Player = "classD";
+          if (typeof rebuildLocalPlayerRig === "function") rebuildLocalPlayerRig();
+        }
+
+        if (typeof setPlayerPosition === "function") {
+          setPlayerPosition(targetDest.cell.x, targetDest.cell.y, targetDest.cell.z, targetDest.cell.yaw);
+        }
+
+        setTimeout(() => toggleNearestCellDoor(targetDest.doorX, targetDest.doorZ, false), 650);
+
+        activeOff.objective = "patrol_sector";
+        if (typeof chooseNextNPCObjective === "function") chooseNextNPCObjective(activeOff);
+
+        arrestState = null;
+        isHandsUp = false;
+        ensureCuffVisual(false);
+        if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+
+        showStatusToast(
+          `🔒 CELL LOCKED — Master cuffs removed.<br><span style="font-size:11px;color:#cbd5e1;">Stay behind the yellow line, Class-D.</span>`,
+          "#4ade80"
+        );
+      }
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     4. [0] KEY QUICK ACTION RADIAL / MODAL MENU
+     -------------------------------------------------------------------------- */
+  function createQuickActionMenu() {
+    if (quickMenuOverlay) return;
+    quickMenuOverlay = document.createElement("div");
+    quickMenuOverlay.id = "quick-action-menu";
+    quickMenuOverlay.style.cssText =
+      "position:fixed;inset:0;background:rgba(8,10,15,0.65);display:none;align-items:center;justify-content:center;" +
+      "z-index:95;font-family:'Segoe UI',sans-serif;color:#f8fafc;backdrop-filter:blur(3px);";
+
+    quickMenuOverlay.innerHTML = `
+      <div style="width:360px;max-width:90vw;background:#131720;border:2px solid #f97316;border-radius:12px;padding:18px;box-shadow:0 14px 40px rgba(0,0,0,0.85);">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #263042;padding-bottom:8px;margin-bottom:12px;">
+          <strong style="color:#f97316;font-size:14px;letter-spacing:1px;">QUICK ACTIONS [0]</strong>
+          <button id="qm-close-btn" style="background:none;border:none;color:#94a3b8;font-size:15px;cursor:pointer;">✕</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <button id="qm-btn-handsup" style="background:#0284c7;color:#fff;border:none;border-radius:7px;padding:10px 14px;font-size:13px;font-weight:bold;text-align:left;cursor:pointer;">
+            🙌 Raise / Lower Hands (Pacify Guards)
+          </button>
+          <button id="qm-btn-surrender" style="background:#d97706;color:#fff;border:none;border-radius:7px;padding:10px 14px;font-size:13px;font-weight:bold;text-align:left;cursor:pointer;">
+            ⛓️ Surrender to Guard / MTF (Escort to Cell)
+          </button>
+          <button id="qm-btn-chat" style="background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:7px;padding:10px 14px;font-size:13px;font-weight:bold;text-align:left;cursor:pointer;">
+            💬 Chat to Closest Person
+          </button>
+          <button id="qm-btn-inventory" style="background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:7px;padding:10px 14px;font-size:13px;font-weight:bold;text-align:left;cursor:pointer;">
+            🎒 Check Inventory [I]
+          </button>
+        </div>
+        <div style="margin-top:10px;font-size:11px;color:#64748b;text-align:center;">Press <b>[0]</b> or <b>[ESC]</b> to close</div>
+      </div>
+    `;
+    document.body.appendChild(quickMenuOverlay);
+
+    document.getElementById("qm-close-btn").addEventListener("click", closeQuickMenu);
+    document.getElementById("qm-btn-handsup").addEventListener("click", () => {
+      closeQuickMenu();
+      setHandsUpState(!isHandsUp);
+    });
+    document.getElementById("qm-btn-surrender").addEventListener("click", () => {
+      closeQuickMenu();
+      startSurrenderSequence();
+    });
+    document.getElementById("qm-btn-chat").addEventListener("click", () => {
+      closeQuickMenu();
+      if (typeof findNearestNPC === "function" && typeof openNPCChat === "function") {
+        const nearest = findNearestNPC(5.5);
+        if (nearest) openNPCChat(nearest);
+        else showStatusToast("Nobody close enough to talk to.", "#94a3b8");
+      }
+    });
+    document.getElementById("qm-btn-inventory").addEventListener("click", () => {
+      closeQuickMenu();
+      if (typeof openInventoryModal === "function") openInventoryModal();
+    });
+  }
+
+  function openQuickMenu() {
+    if (isDead || isMenuOpen) return;
+    createQuickActionMenu();
+    isQuickMenuOpen = true;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    const handsBtn = document.getElementById("qm-btn-handsup");
+    if (handsBtn) {
+      handsBtn.textContent = isHandsUp
+        ? "👇 Lower Hands (Resume Normal Stance)"
+        : "🙌 Raise Hands (Pacify Guards & Save Life)";
+    }
+    quickMenuOverlay.style.display = "flex";
+  }
+
+  function closeQuickMenu() {
+    isQuickMenuOpen = false;
+    if (quickMenuOverlay) quickMenuOverlay.style.display = "none";
+  }
+
+  // Listen for "0" key (Digit0 or Numpad0) to toggle Quick Menu
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Digit0" || e.code === "Numpad0") {
+      if (typeof activeChatNPC !== "undefined" && activeChatNPC) return;
+      e.preventDefault();
+      if (isQuickMenuOpen) closeQuickMenu();
+      else openQuickMenu();
+    } else if (e.code === "Escape" && isQuickMenuOpen) {
+      e.preventDefault();
+      closeQuickMenu();
+    }
+  });
+
+  // Hook into Chat SLM so typing "I surrender" also triggers the physical cuff & escort sequence
+  if (typeof NPC_SLM_ENGINE !== "undefined") {
+    const origClassifyIntent = NPC_SLM_ENGINE.classifyIntent.bind(NPC_SLM_ENGINE);
+    const origGenerateReply = NPC_SLM_ENGINE.generateReply.bind(NPC_SLM_ENGINE);
+
+    NPC_SLM_ENGINE.classifyIntent = function (text) {
+      const clean = (text || "").toLowerCase().trim();
+      if (/\b(i surrender|surrender|i give up|hands up|dont shoot|don't shoot|take me in)\b/.test(clean)) {
+        return "surrender";
+      }
+      return origClassifyIntent(text);
+    };
+
+    NPC_SLM_ENGINE.generateReply = function (npc, playerText) {
+      const intent = this.classifyIntent(playerText);
+      if (intent === "surrender") {
+        if (ARRESTING_ROLES.has(npc.role)) {
+          setTimeout(() => startSurrenderSequence(npc), 600);
+          return "Keep those hands up! Walking over with master cuffs—don't move.";
+        }
+        return "I'm not security—save that for a Guard or MTF!";
+      }
+      return origGenerateReply(npc, playerText);
+    };
+  }
+
+  // Hook into updateNPCs so escort & hands-up animation run smoothly every frame
+  if (typeof updateNPCs === "function") {
+    const origUpdateNPCs = updateNPCs;
+    window.updateNPCs = function (dt) {
+      origUpdateNPCs(dt);
+      updateArrestAndEscort(dt);
+    };
+  }
+})();
 init();
