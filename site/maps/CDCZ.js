@@ -718,12 +718,12 @@
     buildSecurityCamera(mapContainer, 6.8, 3.65, 5.5, -Math.PI * 0.75);
 
     // ---------------------------------------------------------
-    // 2. 12 CONTAINMENT CELLS (6 West, 6 East)
+    // 2. 12 CONTAINMENT CELLS (6 West, 6 East - Cell 2 & Cell 8 Empty)
     // ---------------------------------------------------------
     const cellZCoords = [2.0, -1.7, -5.4, -9.1, -12.8, -16.5];
     for (let i = 0; i < 6; i++) {
-      buildHighPolyCell(mapContainer, i + 1, -9.8, cellZCoords[i], "west", false);
-      buildHighPolyCell(mapContainer, i + 7, 9.8, cellZCoords[i], "east", false);
+      buildHighPolyCell(mapContainer, i + 1, -9.8, cellZCoords[i], "west", i === 1);
+      buildHighPolyCell(mapContainer, i + 7, 9.8, cellZCoords[i], "east", i === 1);
     }
 
     // ---------------------------------------------------------
@@ -896,19 +896,30 @@
     readerScreen.userData.onInteract = handleBlastDoorInteract;
 
     // ---------------------------------------------------------
-    // 7. SPAWN 23 CLASS-D INMATES + 7 FACILITY GUARDS
+    // 7. SPAWN CLASS-D INMATES (2 CELLS EMPTY + 3 OUTSIDE + 1 COURT) + 7 GUARDS
     // ---------------------------------------------------------
     if (typeof window.spawnNPC === "function") {
       for (let i = 0; i < 6; i++) {
         const z = cellZCoords[i];
-        if (i > 0) {
-          window.spawnNPC("classD", -9.5, 0, z + 0.55, { name: `D-${1001 + i * 2}` });
-        }
-        window.spawnNPC("classD", -8.8, 0, z + 0.55, { name: `D-${1002 + i * 2}` });
+        // Leave Cell 2 (West i === 1) and Cell 8 (East i === 1) completely empty
+        if (i !== 1) {
+          if (i > 0) {
+            window.spawnNPC("classD", -9.5, 0, z + 0.55, { name: `D-${1001 + i * 2}` });
+          }
+          window.spawnNPC("classD", -8.8, 0, z + 0.55, { name: `D-${1002 + i * 2}` });
 
-        window.spawnNPC("classD", 9.5, 0, z + 0.55, { name: `D-${2001 + i * 2}` });
-        window.spawnNPC("classD", 8.8, 0, z + 0.55, { name: `D-${2002 + i * 2}` });
+          window.spawnNPC("classD", 9.5, 0, z + 0.55, { name: `D-${2001 + i * 2}` });
+          window.spawnNPC("classD", 8.8, 0, z + 0.55, { name: `D-${2002 + i * 2}` });
+        }
       }
+
+      // 3 Class-D inmates spawned just outside the empty cells in the cell block corridor
+      window.spawnNPC("classD", -6.2, 0, -1.7, { name: "D-1003" });
+      window.spawnNPC("classD", 6.2, 0, -1.7, { name: "D-2003" });
+      window.spawnNPC("classD", -5.8, 0, -5.2, { name: "D-1004" });
+
+      // 1 Class-D inmate spawned in the indoor basketball court
+      window.spawnNPC("classD", courtCenterX - 2.4, 0, courtCenterZ + 1.2, { name: "D-2004" });
 
       const guardSpots = [
         [-2.8, -20.5, "CDCZ-Guard-1"],
