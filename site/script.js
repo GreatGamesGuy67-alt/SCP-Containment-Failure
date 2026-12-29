@@ -725,7 +725,7 @@ window.syncHeldItemViewmodel = syncHeldItemViewmodel;
 //part 2
 /* ============================================================================
    SCP CONTAINMENT FAILURE - ENGINE PART 2 OF 2
-   Combat, Contraband Aggro, Item Drop [G], Post-Run Item Rift, Dead-Body Loot, AI
+   Combat, Contraband Aggro, Drop [G], Inventory [I], Post-Run Item Rift, AI
    ============================================================================ */
 
 let punchAnimTimer = 0, punchHandSide = 1, punchCooldown = 0;
@@ -872,7 +872,7 @@ function defeatNPC(npc) {
 }
 
 function performMeleeAttack() {
-  if (isMenuOpen || activeChatNPC || activeLootNPC || isDead || punchCooldown > 0) return;
+  if (isMenuOpen || activeChatNPC || activeLootNPC || isInventoryOpen || isDead || punchCooldown > 0) return;
   const eq = hotbar_items[item_held] || "fists";
   const mult = WEAPON_DAMAGE_MULT[eq];
   if (mult === undefined) return;
@@ -908,7 +908,7 @@ function triggerManualBlink() {
 }
 
 function dropHeldItem() {
-  if (isMenuOpen || activeChatNPC || activeLootNPC || isDead) return;
+  if (isMenuOpen || activeChatNPC || activeLootNPC || isInventoryOpen || isDead) return;
   const held = hotbar_items[item_held];
   if (!held || held === "fists") return;
   hotbar_items[item_held] = null;
@@ -919,6 +919,204 @@ function dropHeldItem() {
   updatePlayerHUD();
 }
 window.dropHeldItem = dropHeldItem;
+
+function useConsumableItem(itemName) {
+  if (!itemName) return false;
+  switch (itemName) {
+    case "medkit":
+      health = Math.min(100, health + 65);
+      active_effects = active_effects.filter(e => e.name !== "bleeding_out");
+      return true;
+    case "bandage":
+      health = Math.min(100, health + 25);
+      active_effects = active_effects.filter(e => e.name !== "bleeding_out");
+      return true;
+    case "scp-500":
+    case "scp-500-1":
+      health = 100;
+      active_effects = [];
+      return true;
+    case "scp-207":
+      stamnia = 100;
+      health = Math.min(100, health + 15);
+      return true;
+    case "water":
+      thirst = Math.min(100, thirst + 45);
+      stamnia = Math.min(100, stamnia + 20);
+      return true;
+    case "pizza":
+    case "MRE":
+      hunger = Math.min(100, hunger + 50);
+      health = Math.min(100, health + 15);
+      return true;
+    case "eye_drops":
+      blink_timer = BLINK_MAX;
+      applyEffect("Wet_Eyes");
+      return true;
+    case "coffee-beans":
+      stamnia = 100;
+      blink_timer = BLINK_MAX;
+      return true;
+    default:
+      return false;
+  }
+}
+
+/* ============================================================================
+   15-SLOT BACKPACK INVENTORY UI ([I] KEY)
+   ============================================================================ */
+
+let inventoryModalOverlay = null, isInventoryOpen = false;
+
+function createInventoryUI() {
+  if (inventoryModalOverlay) return;
+  inventoryModalOverlay = document.createElement("div");
+  inventoryModalOverlay.id = "player-inventory-overlay";
+  inventoryModalOverlay.style.cssText = "position:fixed;inset:0;background:rgba(8,10,14,0.82);display:none;align-items:center;justify-content:center;z-index:88;font-family:'Segoe UI',sans-serif;color:#f1f5f9;backdrop-filter:blur(4px);";
+  inventoryModalOverlay.innerHTML = `
+    <div style="width:620px;max-width:95vw;background:#131720;border:1px solid #334155;border-radius:10px;padding:20px;box-shadow:0 12px 40px rgba(0,0,0,0.8);">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #263042;padding-bottom:10px;margin-bottom:14px;">
+        <div>
+          <strong style="color:#38bdf8;font-size:16px;letter-spacing:0.5px;">BACKPACK & HOTBAR INVENTORY [I]</strong>
+          <div id="inv-points-header" style="font-size:12px;color:#94a3b8;margin-top:2px;">Hotbar Loadout Points: 0 / 21</div>
+        </div>
+        <button id="inv-close-btn" style="background:none;border:none;color:#94a3b8;font-size:16px;cursor:pointer;">✕</button>
+      </div>
+      <div style="font-size:12px;font-weight:bold;color:#f97316;margin-bottom:6px;">ACTIVE HOTBAR (7 Slots • Max 21 Points)</div>
+      <div id="inv-hotbar-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:16px;"></div>
+      <div style="font-size:12px;font-weight:bold;color:#38bdf8;margin-bottom:6px;">BACKPACK STORAGE (15 Slots)</div>
+      <div id="inv-backpack-grid" style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;max-height:260px;overflow-y:auto;"></div>
+      <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:11px;color:#64748b;">Move items between Backpack & Hotbar, Use consumables, or Drop to floor.</span>
+        <button id="inv-done-btn" style="background:#334155;color:#fff;border:none;border-radius:6px;padding:7px 16px;font-size:12px;font-weight:bold;cursor:pointer;">Close [I / ESC]</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(inventoryModalOverlay);
+  document.getElementById("inv-close-btn").addEventListener("click", closeInventoryModal);
+  document.getElementById("inv-done-btn").addEventListener("click", closeInventoryModal);
+}
+
+function renderInventoryModal() {
+  const ptsHeader = document.getElementById("inv-points-header");
+  const hbGrid = document.getElementById("inv-hotbar-grid");
+  const bpGrid = document.getElementById("inv-backpack-grid");
+  if (ptsHeader) ptsHeader.textContent = `Hotbar Loadout Points: ${getCurrentHotbarPoints()} / ${MAX_HOTBAR_POINTS}`;
+  if (!hbGrid || !bpGrid) return;
+
+  hbGrid.innerHTML = "";
+  hotbar_items.forEach((it, idx) => {
+    const pts = it ? (ITEM_POINTS[it] || 0) : 0;
+    const cell = document.createElement("div");
+    cell.style.cssText = `background:${idx === item_held ? "rgba(249,115,22,0.2)" : "#0d1017"};border:1px solid ${idx === item_held ? "#f97316" : "#263042"};border-radius:6px;padding:6px;display:flex;flex-direction:column;justify-content:space-between;min-height:72px;`;
+    cell.innerHTML = `
+      <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;"><span>#${idx + 1}</span><span>${it && pts > 0 ? pts + "pt" : ""}</span></div>
+      <div style="font-size:11px;font-weight:bold;color:${it ? "#f8fafc" : "#475569"};text-align:center;margin:4px 0;word-break:break-word;">${it || "Empty"}</div>
+      <div style="display:flex;gap:3px;justify-content:center;"></div>
+    `;
+    const btnRow = cell.querySelector("div:last-child");
+    if (it && it !== "fists") {
+      const toBp = document.createElement("button");
+      toBp.textContent = "↓Bag";
+      toBp.title = "Move to Backpack";
+      toBp.style.cssText = "background:#1e293b;color:#38bdf8;border:1px solid #334155;border-radius:4px;padding:2px 5px;font-size:9px;cursor:pointer;";
+      toBp.addEventListener("click", () => {
+        const freeBp = invetory.indexOf(null);
+        if (freeBp !== -1) {
+          invetory[freeBp] = it;
+          hotbar_items[idx] = null;
+          updatePlayerHUD();
+          renderInventoryModal();
+        }
+      });
+      btnRow.appendChild(toBp);
+
+      const dropBtn = document.createElement("button");
+      dropBtn.textContent = "Drop";
+      dropBtn.style.cssText = "background:#451a1a;color:#fca5a5;border:1px solid #7f1d1d;border-radius:4px;padding:2px 5px;font-size:9px;cursor:pointer;";
+      dropBtn.addEventListener("click", () => {
+        hotbar_items[idx] = null;
+        const fX = -Math.sin(playerYaw), fZ = -Math.cos(playerYaw);
+        if (typeof summonItem === "function") summonItem(it, Player_X + fX * 0.85, Player_Y, Player_Z + fZ * 0.85);
+        updatePlayerHUD();
+        renderInventoryModal();
+      });
+      btnRow.appendChild(dropBtn);
+    }
+    hbGrid.appendChild(cell);
+  });
+
+  bpGrid.innerHTML = "";
+  invetory.forEach((it, idx) => {
+    const pts = it ? (ITEM_POINTS[it] || 0) : 0;
+    const cell = document.createElement("div");
+    cell.style.cssText = "background:#0d1017;border:1px solid #263042;border-radius:6px;padding:8px;display:flex;flex-direction:column;justify-content:space-between;min-height:76px;";
+    cell.innerHTML = `
+      <div style="display:flex;justify-content:space-between;font-size:10px;color:#64748b;"><span>Slot ${idx + 1}</span><span>${it ? pts + "pt" : ""}</span></div>
+      <div style="font-size:11px;font-weight:bold;color:${it ? "#f8fafc" : "#475569"};text-align:center;margin:4px 0;word-break:break-word;">${it || "Empty"}</div>
+      <div style="display:flex;gap:4px;justify-content:center;flex-wrap:wrap;"></div>
+    `;
+    const btnRow = cell.querySelector("div:last-child");
+    if (it) {
+      const canEquip = (getCurrentHotbarPoints() + pts <= MAX_HOTBAR_POINTS) && (hotbar_items.indexOf(null) !== -1);
+      const eqBtn = document.createElement("button");
+      eqBtn.textContent = "Equip";
+      eqBtn.style.cssText = `background:${canEquip ? "#0284c7" : "#1e293b"};color:${canEquip ? "#fff" : "#64748b"};border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:${canEquip ? "pointer" : "not-allowed"};`;
+      if (canEquip) {
+        eqBtn.addEventListener("click", () => {
+          if (addItemToHotbar(it)) {
+            invetory[idx] = null;
+            renderInventoryModal();
+          }
+        });
+      }
+      btnRow.appendChild(eqBtn);
+
+      const useBtn = document.createElement("button");
+      useBtn.textContent = "Use";
+      useBtn.style.cssText = "background:#15803d;color:#fff;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;";
+      useBtn.addEventListener("click", () => {
+        if (useConsumableItem(it)) {
+          invetory[idx] = null;
+          updatePlayerHUD();
+          renderInventoryModal();
+        }
+      });
+      btnRow.appendChild(useBtn);
+
+      const dropBtn = document.createElement("button");
+      dropBtn.textContent = "Drop";
+      dropBtn.style.cssText = "background:#451a1a;color:#fca5a5;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;";
+      dropBtn.addEventListener("click", () => {
+        invetory[idx] = null;
+        const fX = -Math.sin(playerYaw), fZ = -Math.cos(playerYaw);
+        if (typeof summonItem === "function") summonItem(it, Player_X + fX * 0.85, Player_Y, Player_Z + fZ * 0.85);
+        renderInventoryModal();
+      });
+      btnRow.appendChild(dropBtn);
+    }
+    bpGrid.appendChild(cell);
+  });
+}
+
+function openInventoryModal() {
+  if (isMenuOpen || isDead || activeChatNPC || activeLootNPC) return;
+  isInventoryOpen = true;
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
+  renderInventoryModal();
+  if (inventoryModalOverlay) inventoryModalOverlay.style.display = "flex";
+}
+
+function closeInventoryModal() {
+  isInventoryOpen = false;
+  if (inventoryModalOverlay) inventoryModalOverlay.style.display = "none";
+}
+
+function toggleInventoryModal() {
+  if (isInventoryOpen) closeInventoryModal();
+  else openInventoryModal();
+}
+window.toggleInventoryModal = toggleInventoryModal;
 
 /* ============================================================================
    DEAD-BODY POCKET LOOTING UI ([E] ON CORPSE)
@@ -936,7 +1134,7 @@ function createCorpseLootUI() {
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #263042;padding-bottom:10px;margin-bottom:12px;">
         <div>
           <strong id="loot-corpse-title" style="color:#f97316;font-size:15px;">SEARCHING POCKETS</strong>
-          <div id="loot-points-status" style="font-size:11px;color:#94a3b8;margin-top:2px;">Your Loadout Points: 0 / 21</div>
+          <div id="loot-points-status" style="font-size:11px;color:#94a3b8;margin-top:2px;">Your Hotbar Points: 0 / 21</div>
         </div>
         <button id="loot-close-btn" style="background:none;border:none;color:#94a3b8;font-size:16px;cursor:pointer;">✕</button>
       </div>
@@ -955,7 +1153,7 @@ function renderCorpsePocketItems() {
   if (!activeLootNPC) return;
   const list = document.getElementById("loot-items-list");
   const ptsEl = document.getElementById("loot-points-status");
-  if (ptsEl) ptsEl.textContent = `Your Loadout Points: ${getCurrentHotbarPoints()} / ${MAX_HOTBAR_POINTS}`;
+  if (ptsEl) ptsEl.textContent = `Hotbar Points: ${getCurrentHotbarPoints()} / ${MAX_HOTBAR_POINTS} • Backpack Free: ${invetory.filter(x => x === null).length} / 15`;
   if (!list) return;
 
   const pockets = activeLootNPC.pockets || [];
@@ -967,7 +1165,9 @@ function renderCorpsePocketItems() {
   list.innerHTML = "";
   pockets.forEach((itemName, idx) => {
     const pts = ITEM_POINTS[itemName] || 1;
-    const canFit = (getCurrentHotbarPoints() + pts <= MAX_HOTBAR_POINTS) && (hotbar_items.indexOf(null) !== -1);
+    const canHotbar = (getCurrentHotbarPoints() + pts <= MAX_HOTBAR_POINTS) && (hotbar_items.indexOf(null) !== -1);
+    const canBackpack = invetory.indexOf(null) !== -1;
+    const canTake = canHotbar || canBackpack;
     const row = document.createElement("div");
     row.style.cssText = "display:flex;justify-content:space-between;align-items:center;background:#0d1017;border:1px solid #263042;border-radius:6px;padding:8px 12px;";
     row.innerHTML = `
@@ -975,12 +1175,12 @@ function renderCorpsePocketItems() {
         <div style="font-size:13px;font-weight:bold;color:#f8fafc;">${itemName}</div>
         <div style="font-size:11px;color:#94a3b8;">Weight: ${pts} pt${pts === 1 ? "" : "s"}</div>
       </div>
-      <button style="background:${canFit ? "#16a34a" : "#334155"};color:${canFit ? "#fff" : "#94a3b8"};border:none;border-radius:5px;padding:6px 12px;font-size:12px;font-weight:bold;cursor:${canFit ? "pointer" : "not-allowed"};">
-        ${canFit ? "Take" : "Full / Overweight"}
+      <button style="background:${canTake ? "#16a34a" : "#334155"};color:${canTake ? "#fff" : "#94a3b8"};border:none;border-radius:5px;padding:6px 12px;font-size:12px;font-weight:bold;cursor:${canTake ? "pointer" : "not-allowed"};">
+        ${canHotbar ? "Take (Hotbar)" : (canBackpack ? "Take (Backpack)" : "Full")}
       </button>
     `;
     const btn = row.querySelector("button");
-    if (canFit) {
+    if (canTake) {
       btn.addEventListener("click", () => {
         if (addItemToHotbar(itemName)) {
           activeLootNPC.pockets.splice(idx, 1);
@@ -1023,7 +1223,7 @@ function createItemRiftModal() {
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #3b2466;padding-bottom:10px;margin-bottom:12px;">
         <div>
           <strong style="color:#c084fc;font-size:16px;letter-spacing:1px;">✦ ANOMALOUS ITEM RIFT ✦</strong>
-          <div style="font-size:11px;color:#cbd5e1;margin-top:2px;">Stash <b>1 item (max 4 pts)</b> across runs. Automatically deploys with you next run.</div>
+          <div style="font-size:11px;color:#cbd5e1;margin-top:2px;">Stash <b>1 item (max 4 pts)</b> in-between runs. Automatically equips on your next run!</div>
         </div>
         <button id="rift-close-btn" style="background:none;border:none;color:#a855f7;font-size:16px;cursor:pointer;">✕</button>
       </div>
@@ -1069,7 +1269,7 @@ function renderItemRiftModal() {
   const runItems = [...hotbar_items, ...invetory].filter(it => it && it !== "fists" && (ITEM_POINTS[it] || 0) <= 4);
   const uniqueItems = [...new Set(runItems)];
   if (uniqueItems.length === 0) {
-    listBox.innerHTML = `<div style="font-size:12px;color:#64748b;text-align:center;padding:12px;">No eligible items in your pockets to store.</div>`;
+    listBox.innerHTML = `<div style="font-size:12px;color:#64748b;text-align:center;padding:12px;">No eligible items in your hotbar or backpack to store.</div>`;
     return;
   }
 
@@ -1428,7 +1628,7 @@ function createPlayerHUD() {
   hudOverlay = document.createElement("div");
   hudOverlay.id = "player-hud";
   hudOverlay.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:40;font-family:'Segoe UI',sans-serif;color:#f1f5f9;";
-  hudOverlay.innerHTML = `<div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,0.75);box-shadow:0 0 4px #000;"></div><div id="blink-eyelids" style="position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 0.06s linear;"></div><div style="position:absolute;top:16px;left:16px;background:rgba(12,15,20,0.82);border:1px solid #334155;border-radius:8px;padding:10px 14px;min-width:220px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><span id="hud-role-label" style="font-size:12px;font-weight:bold;color:#f97316;text-transform:uppercase;">Class-D</span><span id="hud-sector-label" style="font-size:11px;color:#94a3b8;background:#1e293b;padding:2px 6px;border-radius:4px;">CDCZ</span></div><div id="hud-effects-row" style="display:flex;flex-wrap:wrap;gap:4px;font-size:10px;"></div></div><div style="position:absolute;bottom:20px;left:20px;background:rgba(12,15,20,0.85);border:1px solid #334155;border-radius:8px;padding:12px 14px;width:250px;"><div style="margin-bottom:8px;"><div style="display:flex;justify-content:space-between;font-size:11px;font-weight:bold;margin-bottom:3px;"><span style="color:#f87171;">HEALTH</span><span id="hud-hp-val">100 / 100</span></div><div style="width:100%;height:9px;background:#1e293b;border-radius:4px;overflow:hidden;"><div id="hud-hp-bar" style="width:100%;height:100%;background:linear-gradient(90deg,#dc2626,#ef4444);"></div></div></div><div style="margin-bottom:8px;"><div style="display:flex;justify-content:space-between;font-size:11px;font-weight:bold;margin-bottom:3px;"><span style="color:#38bdf8;">STAMINA</span><span id="hud-stam-val">100%</span></div><div style="width:100%;height:8px;background:#1e293b;border-radius:4px;overflow:hidden;"><div id="hud-stam-bar" style="width:100%;height:100%;background:linear-gradient(90deg,#0284c7,#38bdf8);"></div></div></div><div style="margin-bottom:6px;"><div style="display:flex;justify-content:space-between;font-size:11px;font-weight:bold;margin-bottom:3px;"><span style="color:#facc15;">BLINK [B]</span><span id="hud-blink-val">6.0s</span></div><div style="width:100%;height:6px;background:#1e293b;border-radius:4px;overflow:hidden;"><div id="hud-blink-bar" style="width:100%;height:100%;background:#eab308;"></div></div></div><div id="hud-survival-box" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #334155;"><div style="display:flex;gap:8px;"><div style="flex:1;"><div style="font-size:10px;color:#fb923c;margin-bottom:2px;">HUNGER <span id="hud-hunger-val">100</span>%</div><div style="width:100%;height:5px;background:#1e293b;border-radius:3px;overflow:hidden;"><div id="hud-hunger-bar" style="width:100%;height:100%;background:#f97316;"></div></div></div><div style="flex:1;"><div style="font-size:10px;color:#60a5fa;margin-bottom:2px;">THIRST <span id="hud-thirst-val">100</span>%</div><div style="width:100%;height:5px;background:#1e293b;border-radius:3px;overflow:hidden;"><div id="hud-thirst-bar" style="width:100%;height:100%;background:#3b82f6;"></div></div></div></div></div></div><div style="position:absolute;bottom:20px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;"><div id="hud-points-label" style="font-size:11px;color:#94a3b8;background:rgba(12,15,20,0.8);padding:2px 8px;border-radius:4px;border:1px solid #334155;">Loadout Points: 0 / 21 • Drop [G]</div><div id="hud-hotbar-slots" style="display:flex;gap:6px;"></div></div>`;
+  hudOverlay.innerHTML = `<div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,0.75);box-shadow:0 0 4px #000;"></div><div id="blink-eyelids" style="position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 0.06s linear;"></div><div style="position:absolute;top:16px;left:16px;background:rgba(12,15,20,0.82);border:1px solid #334155;border-radius:8px;padding:10px 14px;min-width:220px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><span id="hud-role-label" style="font-size:12px;font-weight:bold;color:#f97316;text-transform:uppercase;">Class-D</span><span id="hud-sector-label" style="font-size:11px;color:#94a3b8;background:#1e293b;padding:2px 6px;border-radius:4px;">CDCZ</span></div><div id="hud-effects-row" style="display:flex;flex-wrap:wrap;gap:4px;font-size:10px;"></div></div><div style="position:absolute;bottom:20px;left:20px;background:rgba(12,15,20,0.85);border:1px solid #334155;border-radius:8px;padding:12px 14px;width:250px;"><div style="margin-bottom:8px;"><div style="display:flex;justify-content:space-between;font-size:11px;font-weight:bold;margin-bottom:3px;"><span style="color:#f87171;">HEALTH</span><span id="hud-hp-val">100 / 100</span></div><div style="width:100%;height:9px;background:#1e293b;border-radius:4px;overflow:hidden;"><div id="hud-hp-bar" style="width:100%;height:100%;background:linear-gradient(90deg,#dc2626,#ef4444);"></div></div></div><div style="margin-bottom:8px;"><div style="display:flex;justify-content:space-between;font-size:11px;font-weight:bold;margin-bottom:3px;"><span style="color:#38bdf8;">STAMINA</span><span id="hud-stam-val">100%</span></div><div style="width:100%;height:8px;background:#1e293b;border-radius:4px;overflow:hidden;"><div id="hud-stam-bar" style="width:100%;height:100%;background:linear-gradient(90deg,#0284c7,#38bdf8);"></div></div></div><div style="margin-bottom:6px;"><div style="display:flex;justify-content:space-between;font-size:11px;font-weight:bold;margin-bottom:3px;"><span style="color:#facc15;">BLINK [B]</span><span id="hud-blink-val">6.0s</span></div><div style="width:100%;height:6px;background:#1e293b;border-radius:4px;overflow:hidden;"><div id="hud-blink-bar" style="width:100%;height:100%;background:#eab308;"></div></div></div><div id="hud-survival-box" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #334155;"><div style="display:flex;gap:8px;"><div style="flex:1;"><div style="font-size:10px;color:#fb923c;margin-bottom:2px;">HUNGER <span id="hud-hunger-val">100</span>%</div><div style="width:100%;height:5px;background:#1e293b;border-radius:3px;overflow:hidden;"><div id="hud-hunger-bar" style="width:100%;height:100%;background:#f97316;"></div></div></div><div style="flex:1;"><div style="font-size:10px;color:#60a5fa;margin-bottom:2px;">THIRST <span id="hud-thirst-val">100</span>%</div><div style="width:100%;height:5px;background:#1e293b;border-radius:3px;overflow:hidden;"><div id="hud-thirst-bar" style="width:100%;height:100%;background:#3b82f6;"></div></div></div></div></div></div><div style="position:absolute;bottom:20px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;"><div id="hud-points-label" style="font-size:11px;color:#94a3b8;background:rgba(12,15,20,0.8);padding:2px 8px;border-radius:4px;border:1px solid #334155;">Loadout: 0 / 21 • Bag [I] • Drop [G]</div><div id="hud-hotbar-slots" style="display:flex;gap:6px;"></div></div>`;
   document.body.appendChild(hudOverlay);
   updatePlayerHUD();
 }
@@ -1460,7 +1660,7 @@ function updatePlayerHUD() {
     }
   }
   const sC = document.getElementById("hud-hotbar-slots"), pL = document.getElementById("hud-points-label");
-  if (pL) pL.textContent = `Loadout Points: ${getCurrentHotbarPoints()} / ${MAX_HOTBAR_POINTS} • Drop [G]`;
+  if (pL) pL.textContent = `Loadout: ${getCurrentHotbarPoints()} / ${MAX_HOTBAR_POINTS} • Bag [I] • Drop [G]`;
   if (sC) sC.innerHTML = hotbar_items.map((it, ix) => {
     const act = ix === item_held, bdr = act ? "2px solid #f97316" : "1px solid #334155", bg = act ? "rgba(249,115,22,0.22)" : "rgba(15,23,42,0.85)", pts = it ? (ITEM_POINTS[it] || 0) : 0, mult = it && WEAPON_DAMAGE_MULT[it] ? ` (${WEAPON_DAMAGE_MULT[it]}x)` : "";
     const contraTag = it && isContrabandItem(it) ? ` <span style="color:#ef4444;">!</span>` : "";
@@ -1496,6 +1696,7 @@ function triggerPlayerDeath(r = "Terminated during containment breach.") {
   health = 0;
   closeNPCChat();
   closeCorpseLootModal();
+  closeInventoryModal();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   const el = document.getElementById("death-reason-text");
   if (el) el.textContent = r;
@@ -1531,6 +1732,7 @@ function respawnPlayer(tM = null) {
   closeItemRiftModal();
   const cfg = ROLE_CONFIG[Player] || ROLE_CONFIG["classD"];
   hotbar_items = [...cfg.loadout];
+  invetory = new Array(15).fill(null);
   item_held = 0;
   applyRiftItemToLoadout();
   const sM = tM || cfg.spawnMap || "CDCZ", mE = MAP_REGISTRY[sM], sp = (mE && mE.defaultSpawn) ? mE.defaultSpawn : { x: 0, y: 0, z: 0, yaw: 0 };
@@ -1603,11 +1805,12 @@ function createCharacterSelectorUI() {
   selectorOverlay.id = "character-selector-overlay";
   selectorOverlay.style.cssText = "position:fixed;inset:0;background:rgba(10,12,16,0.94);color:#f0f4f8;font-family:'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;padding:20px;box-sizing:border-box;";
   const xpN = (playerSave.level + 1) * 100;
-  selectorOverlay.innerHTML = `<div style="max-width:920px;width:100%;background:#161a22;border:1px solid #2e3646;border-radius:10px;padding:20px;box-shadow:0 12px 40px rgba(0,0,0,0.7);"><div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #2e3646;padding-bottom:12px;margin-bottom:14px;"><div><h2 style="margin:0;font-size:22px;letter-spacing:1px;color:#ff6b2b;">SITE-19 PERSONNEL DEPLOYMENT</h2><p style="margin:4px 0 0;font-size:13px;color:#9aa5b1;">Select an unlocked clearance role. Press <b>[M]</b> in-game to reopen.</p></div><div style="text-align:right;"><div id="save-level-badge" style="font-size:16px;font-weight:bold;color:#4ade80;">Clearance Level ${playerSave.level}</div><div id="save-xp-badge" style="font-size:12px;color:#9aa5b1;">XP: ${playerSave.xp} / ${xpN}</div></div></div><div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap;"><label style="font-size:13px;color:#cbd5e1;">Hair Style:</label><select id="hair-style-select" style="background:#0f1218;color:#fff;border:1px solid #3a4458;padding:6px 10px;border-radius:6px;"><option value="short">Short Crop</option><option value="spiky">Spiky</option><option value="long">Long</option><option value="bald">Bald / Shaved</option></select><span id="rift-deploy-badge" style="font-size:12px;color:#c084fc;background:#1e1035;border:1px solid #6b21a8;padding:4px 10px;border-radius:6px;">Rift Vault: Empty</span><span style="font-size:12px;color:#64748b;margin-left:auto;">Punch [Click/F] • Drop [G] • Blink [B] • Interact/Loot [E] • Chat [T]</span></div><div id="role-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;max-height:52vh;overflow-y:auto;padding-right:4px;"></div><div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px;"><button id="deploy-role-btn" style="background:#d95f18;color:#fff;border:none;padding:10px 24px;font-size:15px;font-weight:bold;border-radius:6px;cursor:pointer;">DEPLOY AS CLASS-D PERSONNEL</button></div></div>`;
+  selectorOverlay.innerHTML = `<div style="max-width:920px;width:100%;background:#161a22;border:1px solid #2e3646;border-radius:10px;padding:20px;box-shadow:0 12px 40px rgba(0,0,0,0.7);"><div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #2e3646;padding-bottom:12px;margin-bottom:14px;"><div><h2 style="margin:0;font-size:22px;letter-spacing:1px;color:#ff6b2b;">SITE-19 PERSONNEL DEPLOYMENT</h2><p style="margin:4px 0 0;font-size:13px;color:#9aa5b1;">Select an unlocked clearance role. Press <b>[M]</b> in-game to reopen.</p></div><div style="text-align:right;"><div id="save-level-badge" style="font-size:16px;font-weight:bold;color:#4ade80;">Clearance Level ${playerSave.level}</div><div id="save-xp-badge" style="font-size:12px;color:#9aa5b1;">XP: ${playerSave.xp} / ${xpN}</div></div></div><div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap;"><label style="font-size:13px;color:#cbd5e1;">Hair Style:</label><select id="hair-style-select" style="background:#0f1218;color:#fff;border:1px solid #3a4458;padding:6px 10px;border-radius:6px;"><option value="short">Short Crop</option><option value="spiky">Spiky</option><option value="long">Long</option><option value="bald">Bald / Shaved</option></select><button id="btn-menu-open-rift" style="background:#581c87;color:#f3e8ff;border:1px solid #a855f7;padding:6px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">✦ Open Item Rift (Vault: Empty)</button><span style="font-size:12px;color:#64748b;margin-left:auto;">Bag [I] • Drop [G] • Blink [B] • Interact [E] • Chat [T]</span></div><div id="role-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;max-height:52vh;overflow-y:auto;padding-right:4px;"></div><div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px;"><button id="deploy-role-btn" style="background:#d95f18;color:#fff;border:none;padding:10px 24px;font-size:15px;font-weight:bold;border-radius:6px;cursor:pointer;">DEPLOY AS CLASS-D PERSONNEL</button></div></div>`;
   document.body.appendChild(selectorOverlay);
   const hS = document.getElementById("hair-style-select");
   hS.value = playerSave.hairStyle;
   hS.addEventListener("change", e => { playerSave.hairStyle = e.target.value; writePlayerSave(); rebuildLocalPlayerRig(); });
+  document.getElementById("btn-menu-open-rift").addEventListener("click", () => openItemRiftModal());
   document.getElementById("deploy-role-btn").addEventListener("click", () => deploySelectedRole());
   renderRoleCards();
 }
@@ -1616,12 +1819,12 @@ function renderRoleCards() {
   const grid = document.getElementById("role-grid");
   if (!grid) return;
   grid.innerHTML = "";
-  const lB = document.getElementById("save-level-badge"), xB = document.getElementById("save-xp-badge"), rB = document.getElementById("rift-deploy-badge");
+  const lB = document.getElementById("save-level-badge"), xB = document.getElementById("save-xp-badge"), rB = document.getElementById("btn-menu-open-rift");
   if (lB) lB.textContent = `Clearance Level ${playerSave.level}`;
   if (xB) xB.textContent = `XP: ${playerSave.xp} / ${(playerSave.level + 1) * 100}`;
   if (rB) {
     const stored = getStoredRiftItem();
-    rB.textContent = stored ? `✦ Rift Item Ready: ${stored} (${ITEM_POINTS[stored] || 0}pt)` : "✦ Rift Vault: Empty";
+    rB.textContent = stored ? `✦ Open Item Rift (Stored: ${stored})` : "✦ Open Item Rift (Vault: Empty)";
   }
   roles.forEach(rK => {
     const cfg = ROLE_CONFIG[rK], unl = playerSave.level >= cfg.reqLevel, sel = playerSave.selectedRole === rK, card = document.createElement("div");
@@ -1640,6 +1843,7 @@ function deploySelectedRole() {
   isDead = false;
   Player = rK;
   hotbar_items = [...cfg.loadout];
+  invetory = new Array(15).fill(null);
   item_held = 0;
   applyRiftItemToLoadout();
   health = 100;
@@ -1660,6 +1864,7 @@ function deploySelectedRole() {
 
 function openCharacterSelector() {
   isMenuOpen = true;
+  closeInventoryModal();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   renderRoleCards();
   if (selectorOverlay) selectorOverlay.style.display = "flex";
@@ -1671,12 +1876,22 @@ function getCurrentHotbarPoints() {
 
 function addItemToHotbar(iN) {
   if (!AllExsistingItems.includes(iN)) return false;
-  if (getCurrentHotbarPoints() + (ITEM_POINTS[iN] || 1) > MAX_HOTBAR_POINTS) return false;
-  const eS = hotbar_items.indexOf(null);
-  if (eS === -1) return false;
-  hotbar_items[eS] = iN;
-  updatePlayerHUD();
-  return true;
+  const pts = ITEM_POINTS[iN] || 1;
+  if (getCurrentHotbarPoints() + pts <= MAX_HOTBAR_POINTS) {
+    const eS = hotbar_items.indexOf(null);
+    if (eS !== -1) {
+      hotbar_items[eS] = iN;
+      updatePlayerHUD();
+      return true;
+    }
+  }
+  const bpSlot = invetory.indexOf(null);
+  if (bpSlot !== -1) {
+    invetory[bpSlot] = iN;
+    updatePlayerHUD();
+    return true;
+  }
+  return false;
 }
 
 function applyEffect(eN) {
@@ -1727,6 +1942,10 @@ window.addEventListener("keydown", e => {
     if (e.code === "Escape") { e.preventDefault(); closeItemRiftModal(); }
     return;
   }
+  if (isInventoryOpen) {
+    if (e.code === "Escape" || e.code === "KeyI") { e.preventDefault(); closeInventoryModal(); }
+    return;
+  }
   if (activeLootNPC) {
     if (e.code === "Escape" || e.code === "KeyE") { e.preventDefault(); closeCorpseLootModal(); }
     return;
@@ -1736,6 +1955,7 @@ window.addEventListener("keydown", e => {
   if (e.code === "KeyM" && !isDead) { if (isMenuOpen) deploySelectedRole(); else openCharacterSelector(); return; }
   if (e.code === "Escape" && activeChatNPC) { closeNPCChat(); return; }
   if (isMenuOpen || isDead) return;
+  if (e.code === "KeyI") { e.preventDefault(); toggleInventoryModal(); return; }
   if (e.code === "KeyT") { const n = findNearestNPC(4.5); if (n) { e.preventDefault(); openNPCChat(n); } return; }
   if (e.code === "Space" && PLAYER_COLLIDER.isGrounded && !isCrouching) { velocityY = 5.4; PLAYER_COLLIDER.isGrounded = false; }
   if (e.code === "KeyC") { isCrouching = !isCrouching; PLAYER_COLLIDER.currentHeight = isCrouching ? PLAYER_COLLIDER.crouchingHeight : PLAYER_COLLIDER.standingHeight; }
@@ -1752,13 +1972,13 @@ window.addEventListener("keydown", e => {
 window.addEventListener("keyup", e => { keys[e.code] = false; });
 
 canvas.addEventListener("mousedown", e => {
-  if (isMenuOpen || activeChatNPC || activeLootNPC || isDead) return;
+  if (isMenuOpen || activeChatNPC || activeLootNPC || isInventoryOpen || isDead) return;
   if (controlls === "PC" && document.pointerLockElement !== canvas) canvas.requestPointerLock();
   else if (e.button === 0) performMeleeAttack();
 });
 
 window.addEventListener("mousemove", e => {
-  if (!isMenuOpen && !activeChatNPC && !activeLootNPC && !isDead && document.pointerLockElement === canvas) {
+  if (!isMenuOpen && !activeChatNPC && !activeLootNPC && !isInventoryOpen && !isDead && document.pointerLockElement === canvas) {
     playerYaw -= e.movementX * 0.0022;
     playerPitch = Math.max(-Math.PI / 2.1, Math.min(Math.PI / 2.1, playerPitch - e.movementY * 0.0022));
   }
@@ -1789,7 +2009,7 @@ function interactWithTarget() {
 }
 
 function updatePlayerMovement(dt) {
-  if (isMenuOpen || activeChatNPC || activeLootNPC || isDead || !playerRig) return;
+  if (isMenuOpen || activeChatNPC || activeLootNPC || isInventoryOpen || isDead || !playerRig) return;
   const lS = 2.0 * dt;
   if (keys["ArrowLeft"]) playerYaw += lS;
   if (keys["ArrowRight"]) playerYaw -= lS;
@@ -2006,6 +2226,7 @@ function init() {
   createPlayerHUD();
   createDeathScreen();
   createChatUI();
+  createInventoryUI();
   createCorpseLootUI();
   createItemRiftModal();
   createCharacterSelectorUI();
