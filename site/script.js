@@ -2996,3 +2996,40 @@ requestAnimationFrame(GameLoop);
     window.registerEngineFrameHook(updateStandaloneXPRewards);
   }
 })();
+/*=========================================================/
+/=============[ HELD ITEM HAND CLEANUP FIX ]==============/
+/=========================================================*/
+
+(function () {
+  "use strict";
+
+  let prevHandItem = "__init__";
+
+  function enforceSingleHeldItem() {
+    if (typeof localPlayerRig === "undefined" || !localPlayerRig || !localPlayerRig.heldItemAnchor) return;
+    const anchor = localPlayerRig.heldItemAnchor;
+    const activeItem =
+      typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+        ? hotbar_items[item_held]
+        : null;
+
+    // Force-clear if more than 1 item mesh is stuck in hand or if activeItem changed
+    if (activeItem !== prevHandItem || anchor.children.length > 1) {
+      prevHandItem = activeItem;
+      while (anchor.children.length > 0) {
+        anchor.remove(anchor.children[0]);
+      }
+      if (activeItem && activeItem !== "fists" && typeof createItemMesh === "function") {
+        const mesh = createItemMesh(activeItem);
+        if (mesh) {
+          mesh.rotation.x = Math.PI / 2;
+          anchor.add(mesh);
+        }
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(enforceSingleHeldItem);
+  }
+})();
