@@ -1296,6 +1296,9 @@ function hasLineOfSight(fromPos, toPos) {
 }
 
 window.alertGuardsInLineOfSight = function (originNPC) {
+  const isStaff = !["classD", "Class-D", "civilian", "CI", "deltacommand"].includes(Player);
+  if (isStaff && originNPC && originNPC.role === "classD") return;
+
   for (let i = 0; i < activeNPCs.length; i++) {
     const n = activeNPCs[i];
     if (n.isDead || n.role !== "guard") continue;
@@ -1307,6 +1310,7 @@ window.alertGuardsInLineOfSight = function (originNPC) {
     }
   }
 };
+
 
 window.defeatNPC = function (npc) {
   if (npc.isDead) return;
@@ -2689,9 +2693,13 @@ requestAnimationFrame(GameLoop);
         window.defeatNPC(hitNPC);
       } else {
         hitNPC.hostile = true;
-        hitNPC.stealthPacified = false;
-        hitNPC.objective = "terminate_classD";
-        window.alertGuardsInLineOfSight(hitNPC);
+hitNPC.stealthPacified = false;
+hitNPC.objective = "terminate_classD";
+const isFoundationPersonnel = !["classD", "civilian", "CI", "deltacommand"].includes(Player);
+if (!isFoundationPersonnel || hitNPC.role !== "classD") {
+  window.alertGuardsInLineOfSight(hitNPC);
+}
+
       }
     }
 
