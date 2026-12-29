@@ -261,6 +261,8 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = true;
+
 
 const ambientLight = new THREE.AmbientLight(0xdbeafe, 0.55);
 scene.add(ambientLight);
