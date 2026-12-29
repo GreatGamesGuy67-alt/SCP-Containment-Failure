@@ -1198,8 +1198,10 @@ function resolvePlayerCollisions(nextX, nextZ) {
     const col = window.mapColliders[i];
     if (!col || (col.position && col.position.y < -2.0)) continue;
 
+       const playerTopY = (typeof Player_Y !== "undefined" ? Player_Y : 0) + (isCrouching ? 1.15 : 1.95);
     const box = new THREE.Box3().setFromObject(col);
-    if (box.max.y <= 0.08 || box.min.y >= 2.2) continue;
+    if (box.max.y <= 0.08 || box.min.y >= playerTopY) continue;
+
 
     const closestX = Math.max(box.min.x, Math.min(rx, box.max.x));
     const closestZ = Math.max(box.min.z, Math.min(rz, box.max.z));
