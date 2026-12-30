@@ -302,13 +302,24 @@
     uv.needsUpdate = true;
   }
 
-  unction addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
+  function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
     const geom = new THREE.BoxGeometry(w, h, d);
     if (mat === MAT.wallUpper || mat === MAT.wallLower || mat === MAT.ceiling) {
       applyBoxUVTiling(geom, w, h, d, mat === MAT.ceiling ? 1.6 : 1.2);
     }
 
     const mesh = new THREE.Mesh(geom, mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    if (solid && typeof window.registerCollider === "function") {
+      window.registerCollider(mesh);
+    }
+    return mesh;
+  }
+  function addCyl(parent, rTop, rBot, h, segs, x, y, z, mat, solid = false, castShadow = true) {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, segs), mat);
     mesh.position.set(x, y, z);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
