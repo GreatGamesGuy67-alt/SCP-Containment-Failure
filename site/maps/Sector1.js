@@ -129,6 +129,7 @@
     auditoriumVelvetTrim: new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.78, metalness: 0.1 }),
     wallLower: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.68, metalness: 0.22 }),
     wallUpper: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.62, metalness: 0.14 }),
+ ceiling: new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.82, metalness: 0.15 }),
     baseboardMetal: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.24, metalness: 0.88 }),
     baseboardTrim: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.18, metalness: 0.94 }),
     stripeBlue: new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.38, metalness: 0.3 }),
@@ -168,21 +169,146 @@
     screenGlow: new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
     amberGlow: new THREE.MeshBasicMaterial({ color: 0xf59e0b })
   };
+  function createNormalMapFromCanvas(sourceCanvas, strength = 2.2) {
+    const w = sourceCanvas.width;
+    const h = sourceCanvas.height;
+    const srcData = sourceCanvas.getContext("2d").getImageData(0, 0, w, h).data;
 
-  function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    mesh.position.set(x, y, z);
-    mesh.castShadow = castShadow;
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-    if (solid && typeof window.registerCollider === "function") {
-      window.registerCollider(mesh);
+    const normCanvas = document.createElement("canvas");
+    normCanvas.width = w;
+    normCanvas.height = h;
+    const normCtx = normCanvas.getContext("2d");
+    const outImg = normCtx.createImageData(w, h);
+    const dst = outImg.data;
+
+    const heightAt = (x, y) => {
+      const wx = (x + w) % w;
+      const wy = (y + h) % h;
+      const idx = (wy * w + wx) * 4;
+      return (srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114) / 255;
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const tl = heightAt(x - 1, y - 1), t = heightAt(x, y - 1), tr = heightAt(x + 1, y - 1);
+        const l  = heightAt(x - 1, y),                             r  = heightAt(x + 1, y);
+        const bl = heightAt(x - 1, y + 1), b = heightAt(x, y + 1), br = heightAt(x + 1, y + 1);
+
+        const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
+        const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
+
+        let nx = -dX * strength, ny = -dY * strength, nz = 1.0;
+        const invLen = 1.0 / Math.hypot(nx, ny, nz);
+        nx *= invLen; ny *= invLen; nz *= invLen;
+
+        const outIdx = (y * w + x) * 4;
+        dst[outIdx]     = Math.round((nx * 0.5 + 0.5) * 255);
+        dst[outIdx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        dst[outIdx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        dst[outIdx + 3] = 255;
+      }
     }
-    return mesh;
+    normCtx.putImageData(outImg, 0, 0);
+
+    const normalTex = new THREE.CanvasTexture(normCanvas);
+    normalTex.wrapS = THREE.RepeatWrapping;
+    normalTex.wrapT = THREE.RepeatWrapping;
+    normalTex.minFilter = THREE.LinearMipmapLinearFilter;
+    normalTex.magFilter = THREE.LinearFilter;
+    normalTex.generateMipmaps = true;
+    normalTex.needsUpdate = true;
+    return normalTex;
   }
 
-  function addCyl(parent, rTop, rBot, h, segs, x, y, z, mat, solid = false, castShadow = true) {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, segs), mat);
+  function loadPngTexture(paths, onReady) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    let idx = 0;
+
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = 128;
+      c.height = 128;
+      c.getContext("2d").drawImage(img, 0, 0, 128, 128);
+
+      const colorTex = new THREE.CanvasTexture(c);
+      colorTex.wrapS = THREE.RepeatWrapping;
+      colorTex.wrapT = THREE.RepeatWrapping;
+      colorTex.minFilter = THREE.LinearMipmapLinearFilter;
+      colorTex.magFilter = THREE.LinearFilter;
+      colorTex.generateMipmaps = true;
+      colorTex.colorSpace = THREE.SRGBColorSpace;
+      colorTex.needsUpdate = true;
+
+      onReady(colorTex, createNormalMapFromCanvas(c, 2.2));
+    };
+
+    img.onerror = () => {
+      idx++;
+      if (idx < paths.length) img.src = paths[idx];
+    };
+
+    img.src = paths[0];
+  }
+
+  // Load wall.png onto wallUpper & wallLower
+  loadPngTexture(["../assets/wall.png", "../../assets/wall.png", "assets/wall.png"], (colorTex, normalTex) => {
+    MAT.wallUpper.color.setHex(0xffffff);
+    MAT.wallUpper.map = colorTex;
+    MAT.wallUpper.normalMap = normalTex;
+    MAT.wallUpper.normalScale = new THREE.Vector2(1.15, 1.15);
+    MAT.wallUpper.needsUpdate = true;
+
+    MAT.wallLower.color.setHex(0x94a3b8); // Darker wainscot tint for lower wall band
+    MAT.wallLower.map = colorTex;
+    MAT.wallLower.normalMap = normalTex;
+    MAT.wallLower.normalScale = new THREE.Vector2(1.15, 1.15);
+    MAT.wallLower.needsUpdate = true;
+
+    if (typeof renderer !== "undefined" && renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+  });
+
+  // Load ceiling.png onto MAT.ceiling
+  loadPngTexture(["../assets/ceiling.png", "../../assets/ceiling.png", "assets/ceiling.png"], (colorTex, normalTex) => {
+    MAT.ceiling.color.setHex(0xffffff);
+    MAT.ceiling.map = colorTex;
+    MAT.ceiling.normalMap = normalTex;
+    MAT.ceiling.normalScale = new THREE.Vector2(1.0, 1.0);
+    MAT.ceiling.needsUpdate = true;
+
+    if (typeof renderer !== "undefined" && renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+  });
+
+  function applyBoxUVTiling(geom, w, h, d, tileSize = 1.2) {
+    const uv = geom.attributes.uv;
+    const pos = geom.attributes.position;
+    const norm = geom.attributes.normal;
+    for (let i = 0; i < pos.count; i++) {
+      const nx = Math.abs(norm.getX(i));
+      const ny = Math.abs(norm.getY(i));
+      let u, v;
+      if (nx > 0.5) {
+        u = (pos.getZ(i) + d * 0.5) / tileSize;
+        v = (pos.getY(i) + h * 0.5) / tileSize;
+      } else if (ny > 0.5) {
+        u = (pos.getX(i) + w * 0.5) / tileSize;
+        v = (pos.getZ(i) + d * 0.5) / tileSize;
+      } else {
+        u = (pos.getX(i) + w * 0.5) / tileSize;
+        v = (pos.getY(i) + h * 0.5) / tileSize;
+      }
+      uv.setXY(i, u, v);
+    }
+    uv.needsUpdate = true;
+  }
+
+  unction addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
+    const geom = new THREE.BoxGeometry(w, h, d);
+    if (mat === MAT.wallUpper || mat === MAT.wallLower || mat === MAT.ceiling) {
+      applyBoxUVTiling(geom, w, h, d, mat === MAT.ceiling ? 1.6 : 1.2);
+    }
+
+    const mesh = new THREE.Mesh(geom, mat);
     mesh.position.set(x, y, z);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
@@ -459,9 +585,10 @@
     const isNS = Math.abs(dz) >= Math.abs(dx);
     const hw = HALL_W / 2;
 
-    if (isNS) {
+        if (isNS) {
       addTiledFloor(parent, HALL_W, len, cx, cz, MAT.floorTile, 2.5);
-      addBox(parent, HALL_W, 0.35, len, cx, HALL_H + 0.175, cz, MAT.wallUpper, true, false);
+      addBox(parent, HALL_W, 0.35, len, cx, HALL_H + 0.175, cz, MAT.ceiling, true, false);
+
 
       // Center floor guide strip
       addBox(parent, 0.24, 0.015, len, cx, 0.008, cz, stripeMat, false, false);
@@ -485,9 +612,9 @@
         addBox(parent, 0.16, HALL_H - 0.25, 0.28, cx + hw - 0.06, (HALL_H - 0.25) / 2, z, MAT.baseboardMetal, false);
         addBox(parent, 2.5, 0.06, 0.30, cx, HALL_H - 0.03, z + 1.8, MAT.emissiveTube, false, false);
       }
-    } else {
+        } else {
       addTiledFloor(parent, len, HALL_W, cx, cz, MAT.floorTile, 2.5);
-      addBox(parent, len, 0.35, HALL_W, cx, HALL_H + 0.175, cz, MAT.wallUpper, true, false);
+      addBox(parent, len, 0.35, HALL_W, cx, HALL_H + 0.175, cz, MAT.ceiling, true, false);
 
       // Center floor guide strip
       addBox(parent, len, 0.015, 0.24, cx, 0.008, cz, stripeMat, false, false);
@@ -514,10 +641,10 @@
   }
 
   // openDirs: { N: bool, S: bool, E: bool, W: bool }
-  function buildJunction(parent, cx, cz, openDirs, stripeMat = MAT.stripeBlue) {
+    function buildJunction(parent, cx, cz, openDirs, stripeMat = MAT.stripeBlue) {
     const hw = HALL_W / 2;
     addTiledFloor(parent, HALL_W, HALL_W, cx, cz, MAT.floorTile, 2.5);
-    addBox(parent, HALL_W, 0.35, HALL_W, cx, HALL_H + 0.175, cz, MAT.wallUpper, true, false);
+    addBox(parent, HALL_W, 0.35, HALL_W, cx, HALL_H + 0.175, cz, MAT.ceiling, true, false);
     addBox(parent, 2.5, 0.06, 2.5, cx, HALL_H - 0.03, cz, MAT.emissiveTube, false, false);
 
     // 4 Corner Structural Columns with Metallic Base Collars
@@ -699,12 +826,12 @@
   // HIGH-POLY FACILITY ROOMS (LAB, STAFF CAFE, AUDITORIUM, RANGE)
   // =========================================================
 
-  function buildResearchLab(parent, cx, cz) {
+    function buildResearchLab(parent, cx, cz) {
     // 22m x 16m Research Lab on West side (doorway on East wall at cx + 11)
     const w = 22.0;
     const d = 16.0;
     addTiledFloor(parent, w, d, cx, cz, MAT.labFloor, 2.2);
-    addBox(parent, w, 0.35, d, cx, HALL_H + 0.175, cz, MAT.wallUpper, true, false);
+    addBox(parent, w, 0.35, d, cx, HALL_H + 0.175, cz, MAT.ceiling, true, false);
 
     addWallWithBaseboard(parent, w, HALL_H, cx, cz - d / 2, false, MAT.stripeBlue, 1);
     addWallWithBaseboard(parent, w, HALL_H, cx, cz + d / 2, false, MAT.stripeBlue, -1);
@@ -758,12 +885,12 @@
     }
   }
 
-  function buildStaffCafeteria(parent, cx, cz) {
+    function buildStaffCafeteria(parent, cx, cz) {
     // 22m x 16m Staff Cafeteria on West side (doorway on East wall at cx + 11)
     const w = 22.0;
     const d = 16.0;
     addTiledFloor(parent, w, d, cx, cz, MAT.cafeFloor, 2.4);
-    addBox(parent, w, 0.35, d, cx, HALL_H + 0.175, cz, MAT.wallUpper, true, false);
+    addBox(parent, w, 0.35, d, cx, HALL_H + 0.175, cz, MAT.ceiling, true, false);
 
     addWallWithBaseboard(parent, w, HALL_H, cx, cz - d / 2, false, MAT.stripeBlue, 1);
     addWallWithBaseboard(parent, w, HALL_H, cx, cz + d / 2, false, MAT.stripeBlue, -1);
@@ -806,12 +933,12 @@
     }
   }
 
-  function buildAuditorium(parent, cx, cz) {
+    function buildAuditorium(parent, cx, cz) {
     // 22m x 20m Tiered Briefing Auditorium on East side (doorway on West wall at cx - 11)
     const w = 22.0;
     const d = 20.0;
     addBox(parent, w, 0.4, d, cx, -0.2, cz, MAT.auditoriumCarpet, true, false);
-    addBox(parent, w, 0.35, d, cx, HALL_H + 1.4, cz, MAT.wallUpper, true, false);
+    addBox(parent, w, 0.35, d, cx, HALL_H + 1.4, cz, MAT.ceiling, true, false);
 
     addWallWithBaseboard(parent, w, HALL_H + 1.4, cx, cz - d / 2, false, MAT.stripeBlue, 1);
     addWallWithBaseboard(parent, w, HALL_H + 1.4, cx, cz + d / 2, false, MAT.stripeBlue, -1);
@@ -877,12 +1004,12 @@
     }
   }
 
-  function buildShootingRange(parent, cx, cz) {
+    function buildShootingRange(parent, cx, cz) {
     // 24m x 18m Tactical Shooting Range on East side (doorway on West wall at cx - 12)
     const w = 24.0;
     const d = 18.0;
     addTiledFloor(parent, w, d, cx, cz, MAT.floorTile, 2.5);
-    addBox(parent, w, 0.35, d, cx, HALL_H + 0.175, cz, MAT.wallUpper, true, false);
+    addBox(parent, w, 0.35, d, cx, HALL_H + 0.175, cz, MAT.ceiling, true, false);
 
     addWallWithBaseboard(parent, w, HALL_H, cx, cz - d / 2, false, MAT.stripeBlue, 1);
     addWallWithBaseboard(parent, w, HALL_H, cx, cz + d / 2, false, MAT.stripeBlue, -1);
