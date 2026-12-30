@@ -14,6 +14,9 @@ const PRECACHE_URLS = [
   "./external_/cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js",
   "./assets/wall.png",
   "./assets/glass.png",
+  "./site/maps/CDCZ.js",
+  "./site/maps/Sector1.js",
+  "./site/maps/Sector2.js",
   "./assets/ceiling.png"
 ];
 
