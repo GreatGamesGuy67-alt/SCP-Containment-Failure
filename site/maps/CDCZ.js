@@ -58,7 +58,36 @@
     rimOrange: new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.35, metalness: 0.6 }),
     emissiveTube: new THREE.MeshBasicMaterial({ color: 0xf1f5f9 })
   };
+  // Load glass.png onto MAT.glass (updates all coffee tables automatically)
+  const glassLoader = new THREE.TextureLoader();
+  const applyGlassPng = (tex) => {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
 
+    MAT.glass.color.setHex(0xffffff);
+    MAT.glass.map = tex;
+    MAT.glass.transparent = true;
+    MAT.glass.opacity = 0.6;      // Adjust between 0.2 (very clear) and 0.85 (frosted)
+    MAT.glass.depthWrite = false; // Keeps the lower shelf & floor visible through the glass
+    MAT.glass.needsUpdate = true;
+  };
+
+  glassLoader.load(
+    "../assets/glass.png",
+    applyGlassPng,
+    undefined,
+    () =>
+      glassLoader.load(
+        "../../assets/glass.png",
+        applyGlassPng,
+        undefined,
+        () => glassLoader.load("assets/glass.png", applyGlassPng)
+      )
+  );
   // 1. Auto-resize wall.png to 128x128 power-of-two CanvasTexture (0 clones, full mipmaps)
     // 1. Auto-resize wall.png to 128x128 & synthesize a matching normalMap (0 extra files, 0 clones)
   function createNormalMapFromCanvas(sourceCanvas, strength = 2.4) {
