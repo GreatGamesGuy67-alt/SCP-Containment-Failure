@@ -15,7 +15,8 @@ A 3D SCP roleplay, stealth, and survival game set inside **Site-19** with full *
    * **Survive in Site-19:** `+3 XP` every 60 seconds
 4. **Use the Post-Run Item Rift**
    In-between runs (on the Role Selector or Death screen), open the **Item Rift** to stash **1 item (up to 4 points)** and carry it into your next deployment.
----## 🕹️ Controls & Multi-Platform Support
+---
+## 🕹️ Controls & Multi-Platform Support
 Switch anytime between **PC**, **MOBILE**, **PAD** (Controller), and **VR** (WebXR or Stereoscopic Split-Screen) using the top-right corner bar.
 
 | Key / Input | Action |
@@ -35,10 +36,12 @@ Switch anytime between **PC**, **MOBILE**, **PAD** (Controller), and **VR** (Web
 | **`0`** / **D-Pad Up** | Open Quick Action Menu (`Hands Up`, `Surrender`, `Chat to Closest`, `Check Inventory`) |
 | **`B`** / **Gamepad `LT`** | Manual Blink (resets Blink timer) |
 | **`M`** / **Gamepad `Start`** | Open Role Selector & Deployment Menu |
----## ⚙️ Facility Settings (`⚙️` Gear Menu)
+---
+## ⚙️ Facility Settings (`⚙️` Gear Menu)
 Click the **`⚙️`** icon next to the top-right platform switcher to customize audio, survival difficulty, and performance (saved automatically):
 * **🔊 Sound Volume (`0%–100%`):** Controls synthesized footsteps, gunshots (`glock16`, `deagle`, `P90`), melee swings, and jump-scare audio.* **👻 Jump Scares (`ON / OFF`):** Toggles audio stingers and screen-flash jump scares during SCP-173 / SCP-096 encounters.* **🎒 Expanded Pack (`ON / OFF`):** Enables **Hunger** and **Thirst** survival drains on the HUD. Automatically activates when playing as **Civilian** or stepping outside (`window.outside()`). Once active during a run, it locks **`ON (LOCKED)`** until you die/respawn.* **📡 Simulation Distance (`10m–80m`):** Suspends and hides idle NPCs and distant world items beyond the selected radius for higher FPS while keeping active pursuers simulated.* **🖥️ Quality / Performance (`1–5`):** Scales from **1 - Potato (Shadows OFF)** and **2 - Low (Rough Static Shadows)** up to **3 - Medium**, **4 - High (Soft Throttled Shadows)**, and **5 - Ultra (2048px Real-Time Soft Shadows)**.
----## 🔥 What Happens In-Game (Core Mechanics)### 1. Contraband, Yellow Line & Guard Aggro* **Inside CDCZ:** Facility Guards leave Class-D inmates alone as long as you stay behind the **Yellow Security Line**, keep your hands clean, and don't brandish illegal items.* **What Triggers Guards (`!` Alert):**
+---
+## 🔥 What Happens In-Game (Core Mechanics)### 1. Contraband, Yellow Line & Guard Aggro* **Inside CDCZ:** Facility Guards leave Class-D inmates alone as long as you stay behind the **Yellow Security Line**, keep your hands clean, and don't brandish illegal items.* **What Triggers Guards (`!` Alert):**
   * **Holding Contraband:** Equipping `glass-shiv`, keycards (`level1card`–`OmniCard`), firearms (`glock16`, `deagle`, `P90`), ammo, `axe`, `scp-207`, `scp-500`, `scp-500-1`, or `SCRAMBLE_goggles` in front of a Guard makes them immediately turn hostile (`!`). *(Safe items include `fists`, `mop`, `vial`, `008stained_vial`, food, drinks, and medical supplies.)*
   * **Crossing the Yellow Line:** Stepping past the yellow checkpoint line in CDCZ triggers the red security alarm and puts Guards on high alert.
   * **Outside CDCZ:** Once you enter **Sector 1** or beyond as a Class-D, Guards treat you as an escaped prisoner and attack on sight.
@@ -51,7 +54,8 @@ Click the **`⚙️`** icon next to the top-right platform switcher to customize
   * **Stage 3:** Security automatically flags you for **immediate termination** on sight, regardless of your role.
   * **Stages 4 & 5:** Severe **tunnel vision** closes around your screen and movement slows until you either take **`scp-500`** (Panacea) or succumb.
 ### 5. Inventory Weight & Backpack Management* Your **7-Slot Hotbar** has a **21-point** weight cap (`0–4 pts` per item). Press **`I`** anytime to move heavy items between your **Hotbar** (`↓Bag`) and your **15-Slot Backpack** (`Equip`), use consumables (`Use`), or drop gear (`Drop` / `[G]`).
----## 🪪 Playable Roles
+---
+## 🪪 Playable Roles
 | Role | Unlock Level | Starting Loadout |
 | :--- | :---: | :--- |
 | **`classD`** (Class-D Personnel) | Level 1 | `fists`, `mop`, `glass-shiv` |
@@ -64,4 +68,5 @@ Click the **`⚙️`** icon next to the top-right platform switcher to customize
 | **`epsillion11`** (MTF Epsilon-11 Nine-Tailed Fox) | Level 12 | `fists`, `P90`, `302cal_ammo`, `level4card`, `medkit`, `SCRAMBLE_goggles`, `tatical-vest` |
 | **`CI`** / **`deltacommand`** (Chaos Insurgency) | Level 14–18 | `fists`, `P90`, `deagle`, `level4card` / `level5card`, `axe` / `scp-500` |
 | **`GOC`** / **`aplha1`** / **`SiD`** / **`EC`** / **`council108`** / **`O5`** | Level 20–35 | High-tier firearms, `level4card`–`OmniCard`, `scp-500`, `SCRAMBLE_goggles`, tactical armor |
----## 🗺️ Facility Sectors* **Class-D Containment Zone (CDCZ):** 12-cell block, central Commons lounge, Cafeteria & Dining Hall, playable indoor Basketball Court, Yellow Security Line checkpoint, and the **Level 2+ Blast Door** to Sector 1.* **Sector 1 (Light Containment & Research Wing):** Interconnected `+`, `T`, and `L` junctions leading to the **Research Lab** (5 Scientists), **Staff Cafeteria**, **Tiered Briefing Auditorium**, **MTF Firing Range** (3 MTF troopers), **O5 Command Sector Entrance** (**Level 5+ Keycard**), and **Sector 2 Entrance** (**Level 2+ Keycard**).
+---
+## 🗺️ Facility Sectors* **Class-D Containment Zone (CDCZ):** 12-cell block, central Commons lounge, Cafeteria & Dining Hall, playable indoor Basketball Court, Yellow Security Line checkpoint, and the **Level 2+ Blast Door** to Sector 1.* **Sector 1 (Light Containment & Research Wing):** Interconnected `+`, `T`, and `L` junctions leading to the **Research Lab** (5 Scientists), **Staff Cafeteria**, **Tiered Briefing Auditorium**, **MTF Firing Range** (3 MTF troopers), **O5 Command Sector Entrance** (**Level 5+ Keycard**), and **Sector 2 Entrance** (**Level 2+ Keycard**).
