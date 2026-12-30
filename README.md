@@ -1,6 +1,7 @@
 # Site-19: SCP Containment Breach 3D
 A 3D SCP roleplay, stealth, and survival game set inside **Site-19** with full **PC**, **Mobile**, **Gamepad/Controller**, and **VR** support. Choose a Foundation or insurgent role, navigate high-security sectors, manage contraband and security clearance, survive containment breaches, and earn XP to unlock higher-tier roles.
----## 🎮 How to Play1. **Choose Your Role & Deploy**
+---
+## 🎮 How to Play1. **Choose Your Role & Deploy**
    Press **`M`** (or use the deployment screen on launch) to pick your role—starting as **Class-D** or **Civilian** at Level 1—and click **Deploy**. Left-click the 3D viewport on PC to lock your mouse look.
 2. **Survive & Advance Through Sectors**
    * **As Class-D:** You wake up inside **Cell D-01** of the **Class-D Containment Zone (CDCZ)** with `Wet_Eyes` active (extending your blink timer). Roam the Commons, Cafeteria, and Basketball Court, find or loot a **Level 2+ Keycard**, and unlock the North blast door to breach into **Sector 1**.
