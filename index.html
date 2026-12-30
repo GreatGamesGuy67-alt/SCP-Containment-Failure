@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SCP Containment Failure</title>
   <style>
@@ -41,15 +44,21 @@
     allow="fullscreen; autoplay; gamepad; pointer-lock" 
     allowfullscreen>
   </iframe>
-
-  <script>
+<script>
+  window.addEventListener("load", () => {
     // Automatically focus the iframe on load so keyboard controls work immediately
-    window.addEventListener('load', () => {
-      const gameFrame = document.getElementById('game-frame');
-      if (gameFrame) {
-        gameFrame.focus();
-      }
-    });
-  </script>
+    const gameFrame = document.getElementById("game-frame");
+    if (gameFrame) {
+      gameFrame.focus();
+    }
+
+    // Register Service Worker for offline PWA support
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker
+        .register("./sw.js", { scope: "./" })
+        .catch((err) => console.warn("SW registration failed:", err));
+    }
+  });
+</script>
 </body>
 </html>
