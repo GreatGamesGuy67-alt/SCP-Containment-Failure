@@ -1,17 +1,20 @@
-/*=========================================================/
-/=========[ SERVICE WORKER: SITE-19 SCP 3D PWA ]===========/
-/=========================================================*/
+/*=========================================================*/
+/*=========[ SERVICE WORKER: SITE-19 SCP 3D PWA ]==========*/
+/*=========================================================*/
 
-const CACHE_NAME = "site19-scp-cache-v1";
+const CACHE_NAME = "site19-scp-cache-v2";
 
-// Core files at root & site/ to pre-cache
+// Core files at root, site/, assets/, and external_/ to pre-cache
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./manifest.json",
   "./site/script.js",
   "./site/maps/CDCZ.js",
-  "./assets/wall.png"
+  "./external_/cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js",
+  "./assets/wall.png",
+  "./assets/glass.png",
+  "./assets/ceiling.png"
 ];
 
 // Install: pre-cache core assets (safely ignores any optional missing file)
