@@ -6522,3 +6522,149 @@ window.addEventListener("keydown", function (e) {
   injectGearButtonAndModal();
   window.applyQualityPreset(window.gameSettings.qualityLevel);
 })();
+/*=========================================================/
+/====[ SAFE 008 VIAL STRIKE FOR PC, [F] & MOBILE ]=========/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  if (typeof useItemAction === "function") {
+    const origUseItemAction = useItemAction;
+    window.useItemAction = function (itemName, slotIndex = -1, fromBackpack = false) {
+      // When holding 008stained_vial in hotbar (not clicking Use in backpack), check for an NPC target first
+      if (itemName === "008stained_vial" && !fromBackpack && Array.isArray(activeNPCs)) {
+        const forward = new THREE.Vector3(-Math.sin(Player_Yaw), 0, -Math.cos(Player_Yaw)).normalize();
+        let targetNPC = null;
+        let bestDist = 2.8;
+
+        for (let i = 0; i < activeNPCs.length; i++) {
+          const npc = activeNPCs[i];
+          if (!npc || npc.isDead || npc.isSCP || npc.isZombie) continue;
+          const dx = npc.group.position.x - Player_X;
+          const dz = npc.group.position.z - Player_Z;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= bestDist) {
+            const dir = new THREE.Vector3(dx, 0, dz).normalize();
+            if (forward.dot(dir) > 0.45) {
+              bestDist = dist;
+              targetNPC = npc;
+            }
+          }
+        }
+
+        if (targetNPC) {
+          if (slotIndex >= 0) {
+            hotbar_items[slotIndex] = slotIndex === 0 && Player === "classD" ? "fists" : null;
+            if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+            if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+          }
+          targetNPC.infected008 = true;
+          targetNPC.infectionTimer = 4.0;
+          targetNPC.hostile = true;
+          if (typeof window.showStatusToast === "function") {
+            window.showStatusToast(`🧪 Struck ${targetNPC.id} with SCP-008 vial!`, "#ef4444");
+          }
+          if (typeof window.alertGuardsInLineOfSight === "function") {
+            window.alertGuardsInLineOfSight(targetNPC);
+          }
+          return true;
+        }
+      }
+
+      return origUseItemAction.apply(this, arguments);
+    };
+  }
+})();
+/*=========================================================/
+/=====[ GUARDS & MTF TARGET & SHOOT SCP-008 ZOMBIES ]======/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const SECURITY_ROLES = new Set([
+    "guard",
+    "MTF",
+    "epsillion11",
+    "NU-7",
+    "aplha1",
+    "beta7",
+    "GOC"
+  ]);
+
+  function spawnGuardTracer(startVec, endVec) {
+    if (typeof scene === "undefined") return;
+    const geom = new THREE.BufferGeometry().setFromPoints([startVec, endVec]);
+    const mat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 });
+    const line = new THREE.Line(geom, mat);
+    scene.add(line);
+    setTimeout(() => {
+      scene.remove(line);
+      geom.dispose();
+      mat.dispose();
+    }, 80);
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(function (dt) {
+      if (typeof isDead !== "undefined" && isDead) return;
+      if (!Array.isArray(activeNPCs)) return;
+
+      for (let i = 0; i < activeNPCs.length; i++) {
+        const guard = activeNPCs[i];
+        if (!guard || guard.isDead || guard.isZombie || guard.isSCP) continue;
+        if (!SECURITY_ROLES.has(guard.role)) continue;
+
+        guard.antiZombieCooldown = Math.max(0, (guard.antiZombieCooldown || 0) - dt);
+
+        // Find closest living SCP-008-1 zombie within 22m
+        let closestZombie = null;
+        let bestDist = 22.0;
+
+        for (let j = 0; j < activeNPCs.length; j++) {
+          const z = activeNPCs[j];
+          if (!z || z.isDead || !z.isZombie) continue;
+          const d = Math.hypot(z.group.position.x - guard.group.position.x, z.group.position.z - guard.group.position.z);
+          if (d < bestDist && typeof hasLineOfSight === "function" && hasLineOfSight(guard.group.position, z.group.position)) {
+            bestDist = d;
+            closestZombie = z;
+          }
+        }
+
+        if (closestZombie) {
+          // Focus fire on the 008-1 zombie instead of falsely shooting an innocent player
+          const playerIsThreat =
+            ["classD", "Class-D", "CI", "deltacommand"].includes(Player) ||
+            (Array.isArray(active_effects) && active_effects.some((e) => e.name === "Scp008" && e.stage >= 3));
+
+          if (!playerIsThreat) {
+            guard.hostile = false;
+          }
+
+          // Face the zombie & fire bursts
+          guard.group.rotation.y = Math.atan2(
+            closestZombie.group.position.x - guard.group.position.x,
+            closestZombie.group.position.z - guard.group.position.z
+          );
+
+          if (guard.antiZombieCooldown <= 0) {
+            guard.antiZombieCooldown = guard.role === "guard" ? 0.95 : 0.65;
+
+            const start = new THREE.Vector3(guard.group.position.x, 1.38, guard.group.position.z);
+            const end = new THREE.Vector3(closestZombie.group.position.x, 1.28, closestZombie.group.position.z);
+            spawnGuardTracer(start, end);
+
+            if (typeof window.playGameSound === "function") {
+              window.playGameSound(guard.role === "guard" ? "glock16" : "P90", 0.45);
+            }
+
+            const dmg = guard.role === "guard" ? 24 : 20;
+            closestZombie.health = Math.max(0, closestZombie.health - dmg);
+            if (closestZombie.health <= 0 && typeof window.defeatNPC === "function") {
+              window.defeatNPC(closestZombie);
+            }
+          }
+        }
+      }
+    });
+  }
+})();
