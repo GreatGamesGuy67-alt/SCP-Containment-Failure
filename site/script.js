@@ -6668,3 +6668,88 @@ window.addEventListener("keydown", function (e) {
     });
   }
 })();
+/*=========================================================/
+/==[ STEALTH VIAL / 008 VIAL USE FOR FOUNDATION STAFF ]====/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const NON_STAFF_ROLES = new Set([
+    "classD",
+    "Class-D",
+    "civilian",
+    "CI",
+    "deltacommand"
+  ]);
+
+  function isFoundationStaffRole() {
+    return typeof Player !== "undefined" && !NON_STAFF_ROLES.has(Player);
+  }
+
+  window.addEventListener(
+    "mousedown",
+    function (e) {
+      if (e.button !== 0) return;
+      if (!isFoundationStaffRole()) return;
+      if (typeof isDead !== "undefined" && isDead) return;
+      if (typeof isMenuOpen !== "undefined" && isMenuOpen) return;
+      if (typeof isChatOpen !== "undefined" && isChatOpen) return;
+      if (typeof canvas !== "undefined" && document.pointerLockElement !== canvas) return;
+
+      const activeItem =
+        typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+          ? hotbar_items[item_held]
+          : null;
+
+      if (activeItem !== "vial" && activeItem !== "008stained_vial") return;
+      if (!Array.isArray(activeNPCs)) return;
+
+      // Check for an NPC within melee reach (2.6m) in front of the player
+      const forward = new THREE.Vector3(-Math.sin(Player_Yaw), 0, -Math.cos(Player_Yaw)).normalize();
+      let targetNPC = null;
+      let bestDist = 2.6;
+
+      for (let i = 0; i < activeNPCs.length; i++) {
+        const npc = activeNPCs[i];
+        if (!npc || npc.isDead || npc.isSCP) continue;
+        const dx = npc.group.position.x - Player_X;
+        const dz = npc.group.position.z - Player_Z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= bestDist) {
+          const dir = new THREE.Vector3(dx, 0, dz).normalize();
+          if (forward.dot(dir) > 0.52) {
+            bestDist = dist;
+            targetNPC = npc;
+          }
+        }
+      }
+
+      if (!targetNPC) return;
+
+      // Intercept before Part 2 melee or old SCP-008 vial handler sets hostile = true (!)
+      e.stopImmediatePropagation();
+
+      // Consume the vial from the active hotbar slot
+      hotbar_items[item_held] = null;
+      if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+      if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+
+      // Keep target calm (no "!" alert icon above their head)
+      targetNPC.hostile = false;
+      if (targetNPC.alertSprite) targetNPC.alertSprite.visible = false;
+
+      if (activeItem === "008stained_vial") {
+        targetNPC.infected008 = true;
+        targetNPC.infectionTimer = 4.0; // Mutates silently after 4 seconds
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast(`🧪 Administered SCP-008 sample to ${targetNPC.id}.`, "#38bdf8");
+        }
+      } else {
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast(`🧪 Used sample vial on ${targetNPC.id}.`, "#22c55e");
+        }
+      }
+    },
+    true // Capture phase so it runs before all other mousedown listeners
+  );
+})();
