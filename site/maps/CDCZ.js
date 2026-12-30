@@ -58,52 +58,96 @@
     emissiveTube: new THREE.MeshBasicMaterial({ color: 0xf1f5f9 })
   };
 
-  // Track all walls so wall.png tiles onto every wall even if the map finishes building before download completes
-  const wallMeshes = [];
-  let loadedWallTex = null;
+  // 1. Auto-resize wall.png to 128x128 power-of-two CanvasTexture (0 clones, full mipmaps)
+  function loadResizedWallTexture(paths, onReady) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    let idx = 0;
 
-  function applyTiledTextureToMesh(mesh, tex) {
-    const { w, h } = mesh.userData.wallDims || { w: 4, h: 4 };
-    const mat = MAT.concreteWall.clone();
-    mat.color.setHex(0xffffff);
-    mat.map = tex.clone();
-    mat.map.wrapS = THREE.RepeatWrapping;
-    mat.map.wrapT = THREE.RepeatWrapping;
-    mat.map.minFilter = THREE.LinearFilter;
-    mat.map.generateMipmaps = false;
-    mat.map.colorSpace = THREE.SRGBColorSpace;
-    mat.map.repeat.set(Math.max(1, w / 1.2), Math.max(1, h / 1.2));
-    mat.map.needsUpdate = true;
-    mat.needsUpdate = true;
-    mesh.material = mat;
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = 128;
+      c.height = 128;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0, 128, 128);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = true;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+
+      if (typeof onReady === "function") onReady(tex);
+    };
+
+    img.onerror = () => {
+      idx++;
+      if (idx < paths.length) {
+        img.src = paths[idx];
+      } else {
+        console.warn("wall.png not found in any fallback path:", paths);
+      }
+    };
+
+    img.src = paths[0];
   }
 
-  const texLoader = new THREE.TextureLoader();
-  function onWallTexLoaded(tex) {
-    loadedWallTex = tex;
-    for (let i = 0; i < wallMeshes.length; i++) {
-      applyTiledTextureToMesh(wallMeshes[i], tex);
+  loadResizedWallTexture(
+    ["../assets/wall.png", "../../assets/wall.png", "assets/wall.png"],
+    (tex) => {
+      MAT.concreteWall.color.setHex(0xffffff);
+      MAT.concreteWall.map = tex;
+      MAT.concreteWall.needsUpdate = true;
+      if (typeof renderer !== "undefined" && renderer.shadowMap) {
+        renderer.shadowMap.needsUpdate = true;
+      }
     }
-    if (typeof renderer !== "undefined" && renderer.shadowMap) {
-      renderer.shadowMap.needsUpdate = true;
-    }
-  }
-
-  texLoader.load(
-    "../assets/wall.png",
-    onWallTexLoaded,
-    undefined,
-    () =>
-      texLoader.load(
-        "../../assets/wall.png",
-        onWallTexLoaded,
-        undefined,
-        () =>
-          texLoader.load("assets/wall.png", onWallTexLoaded, undefined, (err) => {
-            console.error("Could not load wall.png from ../assets/, ../../assets/, or assets/:", err);
-          })
-      )
   );
+
+  // 2. Scale UV coordinates per-box so 1 shared material tiles seamlessly with ZERO clones
+  function applyBoxUVTiling(geom, w, h, d, tileSize = 1.2) {
+    const uv = geom.attributes.uv;
+    const pos = geom.attributes.position;
+    const norm = geom.attributes.normal;
+    for (let i = 0; i < pos.count; i++) {
+      const nx = Math.abs(norm.getX(i));
+      const ny = Math.abs(norm.getY(i));
+      let u, v;
+      if (nx > 0.5) {
+        u = (pos.getZ(i) + d * 0.5) / tileSize;
+        v = (pos.getY(i) + h * 0.5) / tileSize;
+      } else if (ny > 0.5) {
+        u = (pos.getX(i) + w * 0.5) / tileSize;
+        v = (pos.getZ(i) + d * 0.5) / tileSize;
+      } else {
+        u = (pos.getX(i) + w * 0.5) / tileSize;
+        v = (pos.getY(i) + h * 0.5) / tileSize;
+      }
+      uv.setXY(i, u, v);
+    }
+    uv.needsUpdate = true;
+  }
+
+  function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
+    const geom = new THREE.BoxGeometry(w, h, d);
+    if (mat === MAT.concreteWall) {
+      applyBoxUVTiling(geom, w, h, d, 1.2);
+    }
+
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    if (solid && typeof window.registerCollider === "function") {
+      window.registerCollider(mesh);
+    }
+    return mesh;
+  }
+
 
   function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
