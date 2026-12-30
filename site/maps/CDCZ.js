@@ -59,6 +59,70 @@
   };
 
   // 1. Auto-resize wall.png to 128x128 power-of-two CanvasTexture (0 clones, full mipmaps)
+    // 1. Auto-resize wall.png to 128x128 & synthesize a matching normalMap (0 extra files, 0 clones)
+  function createNormalMapFromCanvas(sourceCanvas, strength = 2.4) {
+    const w = sourceCanvas.width;
+    const h = sourceCanvas.height;
+    const srcData = sourceCanvas.getContext("2d").getImageData(0, 0, w, h).data;
+
+    const normCanvas = document.createElement("canvas");
+    normCanvas.width = w;
+    normCanvas.height = h;
+    const normCtx = normCanvas.getContext("2d");
+    const outImg = normCtx.createImageData(w, h);
+    const dst = outImg.data;
+
+    // Sample grayscale height with wrap-around so seams stay seamless
+    const heightAt = (x, y) => {
+      const wx = (x + w) % w;
+      const wy = (y + h) % h;
+      const idx = (wy * w + wx) * 4;
+      return (srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114) / 255;
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // Sobel gradient X and Y
+        const tl = heightAt(x - 1, y - 1);
+        const t  = heightAt(x,     y - 1);
+        const tr = heightAt(x + 1, y - 1);
+        const l  = heightAt(x - 1, y);
+        const r  = heightAt(x + 1, y);
+        const bl = heightAt(x - 1, y + 1);
+        const b  = heightAt(x,     y + 1);
+        const br = heightAt(x + 1, y + 1);
+
+        const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
+        const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
+
+        let nx = -dX * strength;
+        let ny = -dY * strength;
+        let nz = 1.0;
+        const invLen = 1.0 / Math.hypot(nx, ny, nz);
+        nx *= invLen;
+        ny *= invLen;
+        nz *= invLen;
+
+        const outIdx = (y * w + x) * 4;
+        dst[outIdx]     = Math.round((nx * 0.5 + 0.5) * 255); // R (X)
+        dst[outIdx + 1] = Math.round((ny * 0.5 + 0.5) * 255); // G (Y)
+        dst[outIdx + 2] = Math.round((nz * 0.5 + 0.5) * 255); // B (Z)
+        dst[outIdx + 3] = 255;
+      }
+    }
+
+    normCtx.putImageData(outImg, 0, 0);
+
+    const normalTex = new THREE.CanvasTexture(normCanvas);
+    normalTex.wrapS = THREE.RepeatWrapping;
+    normalTex.wrapT = THREE.RepeatWrapping;
+    normalTex.minFilter = THREE.LinearMipmapLinearFilter;
+    normalTex.magFilter = THREE.LinearFilter;
+    normalTex.generateMipmaps = true;
+    normalTex.needsUpdate = true;
+    return normalTex;
+  }
+
   function loadResizedWallTexture(paths, onReady) {
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -71,16 +135,19 @@
       const ctx = c.getContext("2d");
       ctx.drawImage(img, 0, 0, 128, 128);
 
-      const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.generateMipmaps = true;
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.needsUpdate = true;
+      const colorTex = new THREE.CanvasTexture(c);
+      colorTex.wrapS = THREE.RepeatWrapping;
+      colorTex.wrapT = THREE.RepeatWrapping;
+      colorTex.minFilter = THREE.LinearMipmapLinearFilter;
+      colorTex.magFilter = THREE.LinearFilter;
+      colorTex.generateMipmaps = true;
+      colorTex.colorSpace = THREE.SRGBColorSpace;
+      colorTex.needsUpdate = true;
 
-      if (typeof onReady === "function") onReady(tex);
+      // Synthesize matching 128x128 normal map from the exact same wall pixels
+      const normalTex = createNormalMapFromCanvas(c, 2.4);
+
+      if (typeof onReady === "function") onReady(colorTex, normalTex);
     };
 
     img.onerror = () => {
@@ -97,9 +164,11 @@
 
   loadResizedWallTexture(
     ["../assets/wall.png", "../../assets/wall.png", "assets/wall.png"],
-    (tex) => {
+    (colorTex, normalTex) => {
       MAT.concreteWall.color.setHex(0xffffff);
-      MAT.concreteWall.map = tex;
+      MAT.concreteWall.map = colorTex;
+      MAT.concreteWall.normalMap = normalTex;
+      MAT.concreteWall.normalScale = new THREE.Vector2(1.15, 1.15);
       MAT.concreteWall.needsUpdate = true;
       if (typeof renderer !== "undefined" && renderer.shadowMap) {
         renderer.shadowMap.needsUpdate = true;
