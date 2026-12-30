@@ -6394,3 +6394,50 @@ window.addEventListener("keydown", function (e) {
   injectGearButtonAndModal();
   window.applyQualityPreset(window.gameSettings.qualityLevel);
 })();
+/*=========================================================/
+/====[ EXPANDED PACK TRIGGER: CIVILIAN & window.outside ]===/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  let isOutside = false;
+
+  // Global function your map/surface script can call: window.outside() or outside()
+  window.outside = function (state = true) {
+    isOutside = !!state;
+    expanded_pack = isOutside || Player === "civilian";
+    if (expanded_pack && typeof window.showStatusToast === "function") {
+      window.showStatusToast("🎒 Expanded Survival Mode active (Hunger & Thirst enabled).", "#f59e0b");
+    }
+  };
+
+  // Sync automatically on role deployment & respawn
+  function syncExpandedPackState() {
+    expanded_pack = isOutside || Player === "civilian";
+  }
+
+  // Check on map loads (resets isOutside when entering indoor sectors unless civilian)
+  if (typeof window.LoadCurrentMap === "function") {
+    const prevLoadMap = window.LoadCurrentMap;
+    window.LoadCurrentMap = function () {
+      isOutside = false;
+      const res = prevLoadMap.apply(this, arguments);
+      syncExpandedPackState();
+      return res;
+    };
+  }
+
+  // Also ensure civilian status stays synced on respawn or role change
+  if (typeof window.respawnPlayer === "function") {
+    const prevRespawn = window.respawnPlayer;
+    window.respawnPlayer = function () {
+      isOutside = false;
+      const res = prevRespawn.apply(this, arguments);
+      syncExpandedPackState();
+      return res;
+    };
+  }
+
+  // Initial check
+  syncExpandedPackState();
+})();
