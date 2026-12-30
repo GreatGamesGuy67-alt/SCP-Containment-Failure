@@ -5711,7 +5711,8 @@ window.addEventListener("keydown", function (e) {
     sfxVolume: 0.75,     // 0.0 to 1.0
     jumpScares: true,    // true | false
     qualityLevel: 3,     // 1 (Low/Off) to 5 (Ultra)
-    simDistance: 35      // 10m to 80m simulation & entity render radius
+    simDistance: 35,     // 10m to 80m simulation & entity render radius
+    expandedPack: false  // true | false (locked mid-run once active; requires death/respawn to turn off)
   };
 
   try {
@@ -5730,6 +5731,34 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
+  // EXPANDED PACK STATE (Civilian, window.outside(), & Setting)
+  // =========================================================
+  let isOutside = false;
+
+  function syncExpandedPackState() {
+    const shouldBeActive =
+      !!window.gameSettings.expandedPack ||
+      isOutside ||
+      (typeof Player !== "undefined" && Player === "civilian");
+
+    if (typeof expanded_pack !== "undefined") {
+      // Once enabled during an active life, it stays locked ON until death/respawn
+      if (typeof isDead !== "undefined" && !isDead && expanded_pack && !shouldBeActive) {
+        return;
+      }
+      expanded_pack = shouldBeActive;
+    }
+  }
+
+  window.outside = function (state = true) {
+    isOutside = !!state;
+    syncExpandedPackState();
+    if (typeof expanded_pack !== "undefined" && expanded_pack && typeof window.showStatusToast === "function") {
+      window.showStatusToast("🎒 Expanded Survival active (Hunger & Thirst enabled).", "#f59e0b");
+    }
+  };
+
+  // =========================================================
   // 1. DIRTY-CHECKED HUD (Eliminates 60fps DOM Rebuilds)
   // =========================================================
   let lastHudSnapshot = "";
@@ -5745,8 +5774,30 @@ window.addEventListener("keydown", function (e) {
         hudInitialized = true;
       }
 
+      syncExpandedPackState();
+
+      // Inject Hunger & Thirst bars into #hud-bottom-left once
+      const bottomLeft = document.getElementById("hud-bottom-left");
+      if (bottomLeft && !document.getElementById("hud-survival-bars")) {
+        const survivalDiv = document.createElement("div");
+        survivalDiv.id = "hud-survival-bars";
+        survivalDiv.style.cssText = "display:none;margin-top:6px;";
+        survivalDiv.innerHTML = `
+          <div>HUNGER: <span id="hud-hunger-val">100</span></div>
+          <div style="background:#1e293b;height:6px;border-radius:4px;margin:3px 0 6px;"><div id="hud-hunger-bar" style="background:#f97316;height:100%;width:100%;border-radius:4px;"></div></div>
+          <div>THIRST: <span id="hud-thirst-val">100</span></div>
+          <div style="background:#1e293b;height:6px;border-radius:4px;margin:3px 0;"><div id="hud-thirst-bar" style="background:#0ea5e9;height:100%;width:100%;border-radius:4px;"></div></div>
+        `;
+        const effectsEl = document.getElementById("hud-effects-list");
+        if (effectsEl) bottomLeft.insertBefore(survivalDiv, effectsEl);
+        else bottomLeft.appendChild(survivalDiv);
+      }
+
       const hpInt = Math.ceil(health);
       const stamInt = Math.ceil(stamina);
+      const hungerInt = typeof hunger !== "undefined" ? Math.ceil(hunger) : 100;
+      const thirstInt = typeof thirst !== "undefined" ? Math.ceil(thirst) : 100;
+      const packOn = typeof expanded_pack !== "undefined" && !!expanded_pack;
       const blinkTenths = (Math.max(0, blink_timer) / 1000).toFixed(1);
       const effectsKey = active_effects
         .map((e) => (e.name === "Scp008" ? `008_${e.stage}` : `${e.name}_${Math.ceil(e.duration)}`))
@@ -5754,7 +5805,7 @@ window.addEventListener("keydown", function (e) {
       const topKey = `${Player}_${saveData.level}_${saveData.xp}_${current_map}`;
 
       // Only update stat bars & text if a displayed value actually changed
-      const hudKey = `${topKey}|${hpInt}|${stamInt}|${blinkTenths}|${effectsKey}`;
+      const hudKey = `${topKey}|${hpInt}|${stamInt}|${blinkTenths}|${effectsKey}|${packOn}|${hungerInt}|${thirstInt}`;
       if (hudKey !== lastHudSnapshot) {
         lastHudSnapshot = hudKey;
 
@@ -5780,6 +5831,24 @@ window.addEventListener("keydown", function (e) {
         if (blinkVal && blinkBar) {
           blinkVal.textContent = `${blinkTenths}s`;
           blinkBar.style.width = `${Math.max(0, Math.min(100, (blink_timer / 6000) * 100))}%`;
+        }
+        const survWrap = document.getElementById("hud-survival-bars");
+        if (survWrap) {
+          survWrap.style.display = packOn ? "block" : "none";
+          if (packOn) {
+            const hVal = document.getElementById("hud-hunger-val");
+            const hBar = document.getElementById("hud-hunger-bar");
+            const tVal = document.getElementById("hud-thirst-val");
+            const tBar = document.getElementById("hud-thirst-bar");
+            if (hVal && hBar) {
+              hVal.textContent = hungerInt;
+              hBar.style.width = `${Math.max(0, Math.min(100, hungerInt))}%`;
+            }
+            if (tVal && tBar) {
+              tVal.textContent = thirstInt;
+              tBar.style.width = `${Math.max(0, Math.min(100, thirstInt))}%`;
+            }
+          }
         }
         const efList = document.getElementById("hud-effects-list");
         if (efList) {
@@ -6218,7 +6287,16 @@ window.addEventListener("keydown", function (e) {
           <button id="set-jumpscare-btn" style="padding:6px 14px;border-radius:6px;border:none;font-weight:bold;cursor:pointer;font-family:monospace;">ON</button>
         </div>
 
-        <!-- 3. Simulation Distance Slider (10m - 80m) -->
+        <!-- 3. Expanded Pack Toggle (Locked mid-run once active; must die to turn off) -->
+        <div style="margin-bottom:12px;background:#1e293b;padding:11px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-weight:bold;color:#e2e8f0;">🎒 Expanded Pack</div>
+            <div id="set-expanded-desc" style="font-size:11px;color:#94a3b8;">Hunger & Thirst survival (must die to turn off)</div>
+          </div>
+          <button id="set-expanded-btn" style="padding:6px 14px;border-radius:6px;border:none;font-weight:bold;cursor:pointer;font-family:monospace;">OFF</button>
+        </div>
+
+        <!-- 4. Simulation Distance Slider (10m - 80m) -->
         <div style="margin-bottom:12px;background:#1e293b;padding:11px;border-radius:8px;">
           <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
             <label for="set-sim-slider" style="font-weight:bold;color:#e2e8f0;">📡 Simulation Distance</label>
@@ -6228,7 +6306,7 @@ window.addEventListener("keydown", function (e) {
           <div style="font-size:11px;color:#94a3b8;margin-top:5px;">Freezes & hides idle NPCs/items beyond this radius for higher FPS</div>
         </div>
 
-        <!-- 4. Quality / Performance Slider (1-5) -->
+        <!-- 5. Quality / Performance Slider (1-5) -->
         <div style="margin-bottom:4px;background:#1e293b;padding:11px;border-radius:8px;">
           <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
             <label for="set-qual-slider" style="font-weight:bold;color:#e2e8f0;">🖥️ Quality / Performance</label>
@@ -6245,6 +6323,8 @@ window.addEventListener("keydown", function (e) {
     const sfxSlider = modal.querySelector("#set-sfx-slider");
     const sfxLabel = modal.querySelector("#set-sfx-label");
     const jsBtn = modal.querySelector("#set-jumpscare-btn");
+    const expBtn = modal.querySelector("#set-expanded-btn");
+    const expDesc = modal.querySelector("#set-expanded-desc");
     const simSlider = modal.querySelector("#set-sim-slider");
     const simLabel = modal.querySelector("#set-sim-label");
     const qualSlider = modal.querySelector("#set-qual-slider");
@@ -6260,6 +6340,20 @@ window.addEventListener("keydown", function (e) {
       jsBtn.textContent = jsOn ? "ON" : "OFF";
       jsBtn.style.background = jsOn ? "#22c55e" : "#475569";
       jsBtn.style.color = jsOn ? "#052e16" : "#f8fafc";
+
+      const alive = typeof isDead !== "undefined" && !isDead;
+      const runActive = typeof expanded_pack !== "undefined" && !!expanded_pack;
+      const expSettingOn = !!window.gameSettings.expandedPack;
+      const lockedMidRun = alive && (runActive || expSettingOn);
+
+      expBtn.textContent = lockedMidRun ? "ON (LOCKED)" : expSettingOn ? "ON" : "OFF";
+      expBtn.style.background = expSettingOn || runActive ? "#f59e0b" : "#475569";
+      expBtn.style.color = expSettingOn || runActive ? "#0f172a" : "#f8fafc";
+      expBtn.style.opacity = lockedMidRun ? "0.7" : "1";
+      expBtn.style.cursor = lockedMidRun ? "not-allowed" : "pointer";
+      expDesc.textContent = lockedMidRun
+        ? "Active this run — must die to turn off"
+        : "Hunger & Thirst survival (must die to turn off)";
 
       const simDist = Math.max(10, Math.min(80, Number(window.gameSettings.simDistance) || 35));
       simSlider.value = simDist;
@@ -6284,6 +6378,25 @@ window.addEventListener("keydown", function (e) {
     jsBtn.onclick = () => {
       window.gameSettings.jumpScares = !window.gameSettings.jumpScares;
       saveGameSettings();
+      syncModalUI();
+    };
+
+    expBtn.onclick = () => {
+      const alive = typeof isDead !== "undefined" && !isDead;
+      const currentlyActive =
+        !!window.gameSettings.expandedPack || (typeof expanded_pack !== "undefined" && !!expanded_pack);
+
+      if (currentlyActive && alive) {
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast("⚠️ Expanded Pack cannot be turned off mid-run! Die to disable.", "#ef4444");
+        }
+        return;
+      }
+
+      window.gameSettings.expandedPack = !window.gameSettings.expandedPack;
+      saveGameSettings();
+      syncExpandedPackState();
+      if (typeof updatePlayerHUD === "function") updatePlayerHUD();
       syncModalUI();
     };
 
@@ -6367,8 +6480,22 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 8. SAFE GEOMETRY CLEANUP & QUALITY SYNC ON SECTOR UNLOAD
+  // 8. SAFE GEOMETRY CLEANUP, RESPAWN RESET & QUALITY SYNC
   // =========================================================
+  if (typeof window.respawnPlayer === "function") {
+    const prevRespawn = window.respawnPlayer;
+    window.respawnPlayer = function () {
+      isOutside = false;
+      const res = prevRespawn.apply(this, arguments);
+      if (typeof expanded_pack !== "undefined") {
+        expanded_pack =
+          !!window.gameSettings.expandedPack || (typeof Player !== "undefined" && Player === "civilian");
+      }
+      if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      return res;
+    };
+  }
+
   if (typeof window.LoadCurrentMap === "function") {
     const prevLoadMap = window.LoadCurrentMap;
     window.LoadCurrentMap = function () {
@@ -6385,59 +6512,14 @@ window.addEventListener("keydown", function (e) {
       lastHotbarSnapshot = "";
 
       const res = prevLoadMap.apply(this, arguments);
+      syncExpandedPackState();
       window.applyQualityPreset(window.gameSettings.qualityLevel);
       return res;
     };
   }
 
   // Initialize on load
+  syncExpandedPackState();
   injectGearButtonAndModal();
   window.applyQualityPreset(window.gameSettings.qualityLevel);
-})();
-/*=========================================================/
-/====[ EXPANDED PACK TRIGGER: CIVILIAN & window.outside ]===/
-/=========================================================*/
-(function () {
-  "use strict";
-
-  let isOutside = false;
-
-  // Global function your map/surface script can call: window.outside() or outside()
-  window.outside = function (state = true) {
-    isOutside = !!state;
-    expanded_pack = isOutside || Player === "civilian";
-    if (expanded_pack && typeof window.showStatusToast === "function") {
-      window.showStatusToast("🎒 Expanded Survival Mode active (Hunger & Thirst enabled).", "#f59e0b");
-    }
-  };
-
-  // Sync automatically on role deployment & respawn
-  function syncExpandedPackState() {
-    expanded_pack = isOutside || Player === "civilian";
-  }
-
-  // Check on map loads (resets isOutside when entering indoor sectors unless civilian)
-  if (typeof window.LoadCurrentMap === "function") {
-    const prevLoadMap = window.LoadCurrentMap;
-    window.LoadCurrentMap = function () {
-      isOutside = false;
-      const res = prevLoadMap.apply(this, arguments);
-      syncExpandedPackState();
-      return res;
-    };
-  }
-
-  // Also ensure civilian status stays synced on respawn or role change
-  if (typeof window.respawnPlayer === "function") {
-    const prevRespawn = window.respawnPlayer;
-    window.respawnPlayer = function () {
-      isOutside = false;
-      const res = prevRespawn.apply(this, arguments);
-      syncExpandedPackState();
-      return res;
-    };
-  }
-
-  // Initial check
-  syncExpandedPackState();
 })();
