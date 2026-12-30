@@ -5698,4 +5698,689 @@ window.addEventListener("keydown", function (e) {
   });
   }
 })();
+/*=========================================================/
+/====[ SETTINGS GEAR MENU & PERFORMANCE OPTIMIZATION ]=====/
+/=========================================================*/
+(function () {
+  "use strict";
 
+  const SETTINGS_KEY = "scp_cf_settings_v1";
+
+  // Global settings object accessible anywhere in your game & map scripts
+  window.gameSettings = {
+    sfxVolume: 0.75,     // 0.0 to 1.0
+    jumpScares: true,    // true | false
+    qualityLevel: 3,     // 1 (Low/Off) to 5 (Ultra)
+    simDistance: 35      // 10m to 80m simulation & entity render radius
+  };
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
+    if (saved && typeof saved === "object") {
+      Object.assign(window.gameSettings, saved);
+    }
+  } catch (e) {
+    console.warn("Could not load settings:", e);
+  }
+
+  function saveGameSettings() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(window.gameSettings));
+    } catch (e) {}
+  }
+
+  // =========================================================
+  // 1. DIRTY-CHECKED HUD (Eliminates 60fps DOM Rebuilds)
+  // =========================================================
+  let lastHudSnapshot = "";
+  let lastHotbarSnapshot = "";
+
+  if (typeof updatePlayerHUD === "function") {
+    const origUpdateHUD = updatePlayerHUD;
+    let hudInitialized = false;
+
+    window.updatePlayerHUD = function () {
+      if (!hudInitialized) {
+        origUpdateHUD();
+        hudInitialized = true;
+      }
+
+      const hpInt = Math.ceil(health);
+      const stamInt = Math.ceil(stamina);
+      const blinkTenths = (Math.max(0, blink_timer) / 1000).toFixed(1);
+      const effectsKey = active_effects
+        .map((e) => (e.name === "Scp008" ? `008_${e.stage}` : `${e.name}_${Math.ceil(e.duration)}`))
+        .join(",");
+      const topKey = `${Player}_${saveData.level}_${saveData.xp}_${current_map}`;
+
+      // Only update stat bars & text if a displayed value actually changed
+      const hudKey = `${topKey}|${hpInt}|${stamInt}|${blinkTenths}|${effectsKey}`;
+      if (hudKey !== lastHudSnapshot) {
+        lastHudSnapshot = hudKey;
+
+        const topLeft = document.getElementById("hud-top-left");
+        if (topLeft) {
+          topLeft.textContent = `ROLE: ${Player} | LVL ${saveData.level} (${saveData.xp} XP) | SECTOR: ${current_map} | [E] Interact [T] Chat [G] Drop [I] Bag`;
+        }
+        const hpVal = document.getElementById("hud-hp-val");
+        const hpBar = document.getElementById("hud-hp-bar");
+        if (hpVal && hpBar) {
+          hpVal.textContent = hpInt;
+          hpBar.style.width = `${Math.max(0, Math.min(100, health))}%`;
+          hpBar.style.background = health > 50 ? "#22c55e" : health > 25 ? "#f59e0b" : "#ef4444";
+        }
+        const stamVal = document.getElementById("hud-stam-val");
+        const stamBar = document.getElementById("hud-stam-bar");
+        if (stamVal && stamBar) {
+          stamVal.textContent = stamInt;
+          stamBar.style.width = `${Math.max(0, Math.min(100, stamina))}%`;
+        }
+        const blinkVal = document.getElementById("hud-blink-val");
+        const blinkBar = document.getElementById("hud-blink-bar");
+        if (blinkVal && blinkBar) {
+          blinkVal.textContent = `${blinkTenths}s`;
+          blinkBar.style.width = `${Math.max(0, Math.min(100, (blink_timer / 6000) * 100))}%`;
+        }
+        const efList = document.getElementById("hud-effects-list");
+        if (efList) {
+          efList.textContent = active_effects
+            .map((e) => (e.name === "Scp008" ? `SCP-008 [Stage ${e.stage}]` : `${e.name} (${Math.ceil(e.duration)}s)`))
+            .join(" | ");
+        }
+      }
+
+      // Only rebuild hotbar HTML when items or selected slot change
+      const hotbarKey = `${item_held}|${hotbar_items.join(",")}`;
+      if (hotbarKey !== lastHotbarSnapshot) {
+        lastHotbarSnapshot = hotbarKey;
+        const hotbarEl = document.getElementById("hud-hotbar");
+        if (hotbarEl) {
+          hotbarEl.innerHTML = hotbar_items
+            .map((item, idx) => {
+              const active = idx === item_held;
+              return `<div style="min-width:74px;padding:6px 8px;border-radius:6px;border:2px solid ${
+                active ? "#38bdf8" : "#334155"
+              };background:${active ? "#1e293b" : "#0f172a"};color:#f8fafc;font-size:11px;text-align:center;">
+                <div style="color:#94a3b8;">[${idx + 1}]</div>
+                <div style="font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${item || "Empty"}</div>
+              </div>`;
+            })
+            .join("");
+        }
+      }
+    };
+  }
+
+  // =========================================================
+  // 2. WEB AUDIO SFX ENGINE (Footsteps, Gunshots, Jump Scares)
+  // =========================================================
+  let audioCtx = null;
+
+  function getAudioCtx() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  window.playGameSound = function (type, volumeMult = 1.0) {
+    const masterVol = (window.gameSettings.sfxVolume || 0) * volumeMult;
+    if (masterVol <= 0.01) return;
+
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (type === "footstep") {
+      // Low thud footstep
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(115 + Math.random() * 25, now);
+      osc.frequency.exponentialRampToValueAtTime(38, now + 0.09);
+      gain.gain.setValueAtTime(masterVol * 0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
+    } else if (type === "gunshot" || type === "deagle" || type === "P90" || type === "glock16") {
+      // Filtered white-noise burst + punchy low crack
+      const duration = type === "deagle" ? 0.26 : type === "P90" ? 0.13 : 0.18;
+      const bufferSize = Math.floor(ctx.sampleRate * duration);
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.28));
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(type === "deagle" ? 1800 : 2600, now);
+      filter.frequency.exponentialRampToValueAtTime(280, now + duration);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(masterVol * (type === "deagle" ? 0.65 : 0.45), now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      noise.start(now);
+    } else if (type === "melee") {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.exponentialRampToValueAtTime(65, now + 0.11);
+      gain.gain.setValueAtTime(masterVol * 0.3, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } else if (type === "jumpscare") {
+      if (!window.gameSettings.jumpScares) return;
+      // Harsh dissonant stinger
+      [140, 149, 440, 622].forEach((freq) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.linearRampToValueAtTime(freq * 0.72, now + 0.55);
+        gain.gain.setValueAtTime(masterVol * 0.22, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.62);
+      });
+    }
+  };
+
+  // Helper to trigger a visual + audio jump scare (respects Jump Scare Toggle)
+  window.triggerJumpScare = function (flashColor = "rgba(220,38,38,0.45)") {
+    if (!window.gameSettings.jumpScares) return;
+    window.playGameSound("jumpscare", 1.0);
+
+    let flash = document.getElementById("jumpscare-flash-overlay");
+    if (!flash) {
+      flash = document.createElement("div");
+      flash.id = "jumpscare-flash-overlay";
+      flash.style.cssText =
+        "position:fixed;inset:0;pointer-events:none;z-index:9750;opacity:0;transition:opacity 0.12s;";
+      document.body.appendChild(flash);
+    }
+    flash.style.background = flashColor;
+    flash.style.opacity = "1";
+    setTimeout(() => {
+      flash.style.opacity = "0";
+    }, 180);
+  };
+
+  // Hook into weapon firing & melee for automatic SFX
+  window.addEventListener("mousedown", (e) => {
+    if (e.button === 0 && typeof canvas !== "undefined" && document.pointerLockElement === canvas) {
+      const item = typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+        ? hotbar_items[item_held]
+        : null;
+      if (item === "glock16" || item === "deagle" || item === "P90") {
+        window.playGameSound(item);
+      } else {
+        window.playGameSound("melee");
+      }
+    }
+  });
+
+  // Hook jump scare into status toasts for SCP-096 & SCP-173 encounters
+  if (typeof window.showStatusToast === "function") {
+    const origToast = window.showStatusToast;
+    window.showStatusToast = function (msg, color) {
+      if (
+        typeof msg === "string" &&
+        (msg.includes("SAW SCP-096") || msg.includes("Concrete scraping") || msg.includes("breached through"))
+      ) {
+        window.triggerJumpScare();
+      }
+      return origToast.apply(this, arguments);
+    };
+  }
+
+  // =========================================================
+  // 3. QUALITY / PERFORMANCE PRESETS (1 TO 5)
+  // =========================================================
+  const QUALITY_PRESETS = {
+    1: {
+      name: "1 - Potato (Max FPS)",
+      desc: "Shadows: OFF | Pixel Ratio: 0.65x | Short View Distance",
+      shadowsEnabled: false,
+      shadowType: THREE.BasicShadowMap,
+      mapSize: 512,
+      shadowInterval: 999, // Static only
+      pixelRatio: 0.65,
+      fogDensity: 0.024,
+      itemShadows: false
+    },
+    2: {
+      name: "2 - Low (Rough Shadows)",
+      desc: "Shadows: Basic (Hard Edges, 512px, Static) | Ratio: 0.9x",
+      shadowsEnabled: true,
+      shadowType: THREE.BasicShadowMap,
+      mapSize: 512,
+      shadowInterval: 999, // Updates only on map load
+      pixelRatio: 0.9,
+      fogDensity: 0.018,
+      itemShadows: false
+    },
+    3: {
+      name: "3 - Medium (Balanced)",
+      desc: "Shadows: PCF Medium (1024px, 10fps) | Ratio: 1.15x",
+      shadowsEnabled: true,
+      shadowType: THREE.PCFShadowMap,
+      mapSize: 1024,
+      shadowInterval: 0.1, // Updates 10x/sec
+      pixelRatio: 1.15,
+      fogDensity: 0.014,
+      itemShadows: false
+    },
+    4: {
+      name: "4 - High (Soft Shadows)",
+      desc: "Shadows: PCFSoft (1024px, 20fps) | Ratio: 1.35x",
+      shadowsEnabled: true,
+      shadowType: THREE.PCFSoftShadowMap,
+      mapSize: 1024,
+      shadowInterval: 0.05, // Updates 20x/sec
+      pixelRatio: 1.35,
+      fogDensity: 0.012,
+      itemShadows: true
+    },
+    5: {
+      name: "5 - Ultra (Full Quality)",
+      desc: "Shadows: PCFSoft (2048px, Real-time) | Ratio: 1.5x",
+      shadowsEnabled: true,
+      shadowType: THREE.PCFSoftShadowMap,
+      mapSize: 2048,
+      shadowInterval: 0, // Every frame autoUpdate
+      pixelRatio: 1.5,
+      fogDensity: 0.01,
+      itemShadows: true
+    }
+  };
+
+  let currentShadowInterval = 0.1;
+  let shadowRefreshTimer = 0;
+
+  window.applyQualityPreset = function (level) {
+    const lvl = Math.max(1, Math.min(5, Number(level) || 3));
+    window.gameSettings.qualityLevel = lvl;
+    const preset = QUALITY_PRESETS[lvl];
+    currentShadowInterval = preset.shadowInterval;
+
+    if (typeof renderer !== "undefined" && renderer) {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.pixelRatio));
+      renderer.shadowMap.enabled = preset.shadowsEnabled;
+      renderer.shadowMap.type = preset.shadowType;
+      renderer.shadowMap.autoUpdate = preset.shadowsEnabled && preset.shadowInterval === 0;
+      renderer.shadowMap.needsUpdate = true;
+    }
+
+    if (typeof camera !== "undefined" && camera) {
+      const simDist = Math.max(10, Math.min(80, Number(window.gameSettings.simDistance) || 35));
+      camera.far = Math.max(simDist + 18, lvl === 1 ? 45 : 160);
+      camera.updateProjectionMatrix();
+    }
+
+    if (typeof scene !== "undefined" && scene) {
+      if (scene.fog && scene.fog.isFogExp2) {
+        scene.fog.density = preset.fogDensity;
+      }
+      // Update all existing lights & item shadow casters in the active map
+      scene.traverse((obj) => {
+        if (obj.isLight && obj.shadow) {
+          obj.castShadow = preset.shadowsEnabled;
+          if (obj.shadow.mapSize.width !== preset.mapSize) {
+            obj.shadow.mapSize.set(preset.mapSize, preset.mapSize);
+            if (obj.shadow.map) {
+              obj.shadow.map.dispose();
+              obj.shadow.map = null;
+            }
+          }
+        }
+        if (obj.userData && obj.userData.isWorldItem) {
+          obj.traverse((child) => {
+            if (child.isMesh) child.castShadow = preset.itemShadows;
+          });
+        }
+      });
+    }
+
+    saveGameSettings();
+  };
+
+  // =========================================================
+  // 4. SIMULATION DISTANCE CULLING (NPCs, Items & Distant Props)
+  // =========================================================
+  const suspendedNPCs = [];
+  let simCullTimer = 0;
+
+  function updateSimulationDistance(dt) {
+    if (typeof Player_X === "undefined" || typeof Player_Z === "undefined") return;
+    simCullTimer += dt;
+    if (simCullTimer < 0.25) return; // Check 4 times per second for minimal overhead
+    simCullTimer = 0;
+
+    const maxDist = Math.max(10, Math.min(80, Number(window.gameSettings.simDistance) || 35));
+    const maxDistSq = maxDist * maxDist;
+    const wakeDistSq = (maxDist * 0.92) * (maxDist * 0.92);
+
+    // 1. Freeze & hide distant non-pursuing NPCs so they don't run A* or raycasts
+    if (Array.isArray(activeNPCs)) {
+      for (let i = activeNPCs.length - 1; i >= 0; i--) {
+        const npc = activeNPCs[i];
+        if (!npc || !npc.group) continue;
+
+        // Keep actively hunting SCPs, hostile guards, or followers simulated so chases never break
+        const isActivePursuer =
+          npc.hostile ||
+          npc.isFollowingPlayer ||
+          npc.timedFollowTimer > 0 ||
+          (npc.isSCP && npc.scpType === "scp096" && npc.rageState !== "docile");
+
+        if (isActivePursuer) {
+          npc.group.visible = true;
+          continue;
+        }
+
+        const dx = npc.group.position.x - Player_X;
+        const dz = npc.group.position.z - Player_Z;
+        const dSq = dx * dx + dz * dz;
+
+        if (dSq > maxDistSq) {
+          npc.group.visible = false;
+          suspendedNPCs.push(npc);
+          activeNPCs.splice(i, 1);
+        } else {
+          npc.group.visible = true;
+        }
+      }
+    }
+
+    // 2. Wake suspended NPCs back up when player walks within range
+    for (let i = suspendedNPCs.length - 1; i >= 0; i--) {
+      const npc = suspendedNPCs[i];
+      if (!npc || !npc.group || !npc.group.parent) {
+        suspendedNPCs.splice(i, 1);
+        continue;
+      }
+
+      const dx = npc.group.position.x - Player_X;
+      const dz = npc.group.position.z - Player_Z;
+      if (dx * dx + dz * dz <= wakeDistSq) {
+        npc.group.visible = true;
+        activeNPCs.push(npc);
+        suspendedNPCs.splice(i, 1);
+      }
+    }
+
+    // 3. Hide distant floor items outside simulation radius
+    if (Array.isArray(window.worldItems)) {
+      for (let i = 0; i < window.worldItems.length; i++) {
+        const item = window.worldItems[i];
+        if (!item) continue;
+        const dx = item.position.x - Player_X;
+        const dz = item.position.z - Player_Z;
+        item.visible = dx * dx + dz * dz <= maxDistSq;
+      }
+    }
+  }
+
+  // =========================================================
+  // 5. GEAR BUTTON NEXT TO CONTROLS MENU & SETTINGS MODAL
+  // =========================================================
+  function injectGearButtonAndModal() {
+    // Attach Gear button right inside #platform-corner-bar (next to PC | MOBILE | PAD | VR)
+    const cornerBar = document.getElementById("platform-corner-bar");
+    if (cornerBar && !document.getElementById("settings-gear-btn")) {
+      const gearBtn = document.createElement("button");
+      gearBtn.id = "settings-gear-btn";
+      gearBtn.title = "Game Settings";
+      gearBtn.innerHTML = "⚙️";
+      gearBtn.style.cssText =
+        "padding:4px 9px;margin-left:4px;border-radius:5px;border:1px solid #38bdf8;background:#0f172a;color:#f8fafc;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;";
+      gearBtn.onclick = (e) => {
+        e.stopPropagation();
+        window.toggleSettingsModal();
+      };
+      cornerBar.appendChild(gearBtn);
+    }
+
+    // Build the Settings Modal
+    if (document.getElementById("game-settings-modal")) return;
+
+    const modal = document.createElement("div");
+    modal.id = "game-settings-modal";
+    modal.style.cssText =
+      "position:fixed;inset:0;background:rgba(2,6,23,0.78);display:none;align-items:center;justify-content:center;z-index:9700;font-family:monospace;";
+
+    modal.innerHTML = `
+      <div style="background:#0f172a;border:2px solid #38bdf8;border-radius:12px;padding:20px;width:410px;max-width:92vw;color:#f8fafc;box-shadow:0 12px 32px rgba(0,0,0,0.65);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;border-bottom:1px solid #1e293b;padding-bottom:10px;">
+          <strong style="color:#38bdf8;font-size:15px;">⚙️ FACILITY SETTINGS</strong>
+          <button id="close-settings-btn" style="background:#ef4444;color:#fff;border:none;border-radius:5px;padding:3px 9px;font-weight:bold;cursor:pointer;">X</button>
+        </div>
+
+        <!-- 1. Sound Effects Volume Slider -->
+        <div style="margin-bottom:12px;background:#1e293b;padding:11px;border-radius:8px;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+            <label for="set-sfx-slider" style="font-weight:bold;color:#e2e8f0;">🔊 Sound Volume (Steps & Guns)</label>
+            <span id="set-sfx-label" style="color:#38bdf8;font-weight:bold;">75%</span>
+          </div>
+          <input id="set-sfx-slider" type="range" min="0" max="100" value="75" style="width:100%;accent-color:#38bdf8;cursor:pointer;" />
+          <div style="display:flex;gap:6px;margin-top:8px;">
+            <button id="test-step-btn" style="flex:1;background:#0f172a;color:#cbd5e1;border:1px solid #475569;padding:4px;border-radius:4px;font-size:11px;cursor:pointer;">Test Step</button>
+            <button id="test-gun-btn" style="flex:1;background:#0f172a;color:#cbd5e1;border:1px solid #475569;padding:4px;border-radius:4px;font-size:11px;cursor:pointer;">Test Gunshot</button>
+          </div>
+        </div>
+
+        <!-- 2. Jump Scare Toggle -->
+        <div style="margin-bottom:12px;background:#1e293b;padding:11px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-weight:bold;color:#e2e8f0;">👻 Jump Scares</div>
+            <div style="font-size:11px;color:#94a3b8;">SCP-173 / SCP-096 audio & screen flashes</div>
+          </div>
+          <button id="set-jumpscare-btn" style="padding:6px 14px;border-radius:6px;border:none;font-weight:bold;cursor:pointer;font-family:monospace;">ON</button>
+        </div>
+
+        <!-- 3. Simulation Distance Slider (10m - 80m) -->
+        <div style="margin-bottom:12px;background:#1e293b;padding:11px;border-radius:8px;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+            <label for="set-sim-slider" style="font-weight:bold;color:#e2e8f0;">📡 Simulation Distance</label>
+            <span id="set-sim-label" style="color:#f59e0b;font-weight:bold;">35m</span>
+          </div>
+          <input id="set-sim-slider" type="range" min="10" max="80" step="5" value="35" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+          <div style="font-size:11px;color:#94a3b8;margin-top:5px;">Freezes & hides idle NPCs/items beyond this radius for higher FPS</div>
+        </div>
+
+        <!-- 4. Quality / Performance Slider (1-5) -->
+        <div style="margin-bottom:4px;background:#1e293b;padding:11px;border-radius:8px;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+            <label for="set-qual-slider" style="font-weight:bold;color:#e2e8f0;">🖥️ Quality / Performance</label>
+            <span id="set-qual-label" style="color:#22c55e;font-weight:bold;">3 - Medium</span>
+          </div>
+          <input id="set-qual-slider" type="range" min="1" max="5" step="1" value="3" style="width:100%;accent-color:#22c55e;cursor:pointer;" />
+          <div id="set-qual-desc" style="font-size:11px;color:#94a3b8;margin-top:6px;"></div>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+
+    const sfxSlider = modal.querySelector("#set-sfx-slider");
+    const sfxLabel = modal.querySelector("#set-sfx-label");
+    const jsBtn = modal.querySelector("#set-jumpscare-btn");
+    const simSlider = modal.querySelector("#set-sim-slider");
+    const simLabel = modal.querySelector("#set-sim-label");
+    const qualSlider = modal.querySelector("#set-qual-slider");
+    const qualLabel = modal.querySelector("#set-qual-label");
+    const qualDesc = modal.querySelector("#set-qual-desc");
+
+    const syncModalUI = () => {
+      const pct = Math.round((window.gameSettings.sfxVolume || 0) * 100);
+      sfxSlider.value = pct;
+      sfxLabel.textContent = `${pct}%`;
+
+      const jsOn = !!window.gameSettings.jumpScares;
+      jsBtn.textContent = jsOn ? "ON" : "OFF";
+      jsBtn.style.background = jsOn ? "#22c55e" : "#475569";
+      jsBtn.style.color = jsOn ? "#052e16" : "#f8fafc";
+
+      const simDist = Math.max(10, Math.min(80, Number(window.gameSettings.simDistance) || 35));
+      simSlider.value = simDist;
+      simLabel.textContent = `${simDist}m`;
+
+      const lvl = window.gameSettings.qualityLevel || 3;
+      const preset = QUALITY_PRESETS[lvl];
+      qualSlider.value = lvl;
+      qualLabel.textContent = preset.name;
+      qualDesc.textContent = preset.desc;
+    };
+
+    sfxSlider.oninput = () => {
+      window.gameSettings.sfxVolume = Number(sfxSlider.value) / 100;
+      sfxLabel.textContent = `${sfxSlider.value}%`;
+      saveGameSettings();
+    };
+
+    modal.querySelector("#test-step-btn").onclick = () => window.playGameSound("footstep");
+    modal.querySelector("#test-gun-btn").onclick = () => window.playGameSound("deagle");
+
+    jsBtn.onclick = () => {
+      window.gameSettings.jumpScares = !window.gameSettings.jumpScares;
+      saveGameSettings();
+      syncModalUI();
+    };
+
+    simSlider.oninput = () => {
+      window.gameSettings.simDistance = Number(simSlider.value);
+      simLabel.textContent = `${simSlider.value}m`;
+      window.applyQualityPreset(window.gameSettings.qualityLevel);
+      saveGameSettings();
+    };
+
+    qualSlider.oninput = () => {
+      window.applyQualityPreset(Number(qualSlider.value));
+      syncModalUI();
+    };
+
+    modal.querySelector("#close-settings-btn").onclick = () => {
+      modal.style.display = "none";
+      if (typeof isMenuOpen !== "undefined") isMenuOpen = false;
+    };
+
+    modal._syncUI = syncModalUI;
+    syncModalUI();
+  }
+
+  window.toggleSettingsModal = function () {
+    injectGearButtonAndModal();
+    const modal = document.getElementById("game-settings-modal");
+    if (!modal) return;
+
+    if (modal.style.display === "flex") {
+      modal.style.display = "none";
+      if (typeof isMenuOpen !== "undefined") isMenuOpen = false;
+    } else {
+      if (document.pointerLockElement) document.exitPointerLock();
+      if (typeof isMenuOpen !== "undefined") isMenuOpen = true;
+      modal._syncUI();
+      modal.style.display = "flex";
+    }
+  };
+
+  // =========================================================
+  // 6. PER-FRAME FOOTSTEP AUDIO, SIM DISTANCE & SHADOW THROTTLE
+  // =========================================================
+  let lastFootstepX = typeof Player_X !== "undefined" ? Player_X : 0;
+  let lastFootstepZ = typeof Player_Z !== "undefined" ? Player_Z : 0;
+  let stepDistanceAccum = 0;
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(function (dt) {
+      // Ensure gear button stays attached even if corner bar initializes late
+      if (!document.getElementById("settings-gear-btn")) {
+        injectGearButtonAndModal();
+      }
+
+      // 1. Distance-based simulation & render culling
+      updateSimulationDistance(dt);
+
+      // 2. Footstep sound based on actual ground distance traveled
+      if (typeof Player_X !== "undefined" && typeof isGrounded !== "undefined" && isGrounded) {
+        const moved = Math.hypot(Player_X - lastFootstepX, Player_Z - lastFootstepZ);
+        lastFootstepX = Player_X;
+        lastFootstepZ = Player_Z;
+
+        // Ignore teleports/map switches (> 4m in one frame)
+        if (moved > 0.001 && moved < 4.0) {
+          stepDistanceAccum += moved;
+          const stepStride = typeof isCrouching !== "undefined" && isCrouching ? 1.55 : 2.15;
+          if (stepDistanceAccum >= stepStride) {
+            stepDistanceAccum = 0;
+            const vol = typeof isCrouching !== "undefined" && isCrouching ? 0.35 : 0.85;
+            window.playGameSound("footstep", vol);
+          }
+        }
+      }
+
+      // 3. Throttled shadow updates based on Quality Slider (1-5)
+      const lvl = window.gameSettings.qualityLevel || 3;
+      if (lvl >= 3 && lvl <= 4 && renderer && renderer.shadowMap.enabled) {
+        shadowRefreshTimer += dt;
+        if (shadowRefreshTimer >= currentShadowInterval) {
+          shadowRefreshTimer = 0;
+          renderer.shadowMap.needsUpdate = true;
+        }
+      }
+    });
+  }
+
+  // =========================================================
+  // 7. GPU MEMORY CLEANUP & QUALITY SYNC ON SECTOR UNLOAD
+  // =========================================================
+  if (typeof window.LoadCurrentMap === "function") {
+    const prevLoadMap = window.LoadCurrentMap;
+    window.LoadCurrentMap = function () {
+      suspendedNPCs.length = 0;
+      if (typeof mapContainer !== "undefined" && mapContainer) {
+        mapContainer.traverse((obj) => {
+          if (obj.isMesh) {
+            if (obj.geometry) obj.geometry.dispose();
+            if (obj.material) {
+              if (Array.isArray(obj.material)) {
+                obj.material.forEach((m) => m.dispose && m.dispose());
+              } else if (obj.material.dispose) {
+                obj.material.dispose();
+              }
+            }
+          }
+        });
+      }
+      lastHudSnapshot = "";
+      lastHotbarSnapshot = "";
+
+      const res = prevLoadMap.apply(this, arguments);
+      window.applyQualityPreset(window.gameSettings.qualityLevel);
+      return res;
+    };
+  }
+
+  // Initialize on load
+  injectGearButtonAndModal();
+  window.applyQualityPreset(window.gameSettings.qualityLevel);
+})();
