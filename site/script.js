@@ -880,7 +880,8 @@ window.openRoleSelector = function () {
             <option value="long" ${saveData.hairStyle === "long" ? "selected" : ""}>Hair: Long</option>
             <option value="bald" ${saveData.hairStyle === "bald" ? "selected" : ""}>Hair: Bald</option>
           </select>
-          <button id="open-rift-menu-btn" style="background:#6b21a8;color:#f3e8ff;border:1px solid #a855f7;padding:6px 12px;border-radius:6px;font-weight:bold;cursor:pointer;">✦ Open Item Rift</button>
+          <button id="open-rift-menu-btn" style="background:#6b21a8;color:#f3e8ff;border:1px solid #a855f7;padding:6px 12px;border-radius:6px;font-weight:bold;cursor:pointer;">✦ Open Item Rift</button><button id="open-settings-role-btn" onclick="window.toggleSettingsModal()" style="background:#1e293b;color:#38bdf8;border:1px solid #38bdf8;padding:6px 12px;border-radius:6px;font-weight:bold;cursor:pointer;">⚙️ Settings</button>
+
         </div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:16px;">${roleCards}</div>
