@@ -4221,8 +4221,6 @@ window.addEventListener("keydown", function (e) {
     const modes = [
       { id: "PC", label: "PC" },
       { id: "MOBILE", label: "MOBILE" },
-      { id: "CONTROLLER", label: "PAD" },
-      { id: "VR", label: "VR" }
     ];
 
     modes.forEach(({ id, label }) => {
