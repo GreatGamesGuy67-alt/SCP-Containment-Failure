@@ -19,7 +19,16 @@
   let courtScore = { home: 0, away: 0 };
   let scoreboardSprite = null;
   let basketScoreCooldown = 0;
-
+// ⬇️ 1. PASTE TEXTURE LOADER HERE (Right above `const MAT = {`)
+  const texLoader = new THREE.TextureLoader();
+  const wallTexture = texLoader.load("../assets/wall.png", () => {
+    if (typeof renderer !== "undefined" && renderer.shadowMap) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+  });
+  wallTexture.wrapS = THREE.RepeatWrapping;
+  wallTexture.wrapT = THREE.RepeatWrapping;
+  wallTexture.colorSpace = THREE.SRGBColorSpace;
   // High-poly reusable PBR Materials
   const MAT = {
     concreteFloor: new THREE.MeshStandardMaterial({ color: 0x333840, roughness: 0.85, metalness: 0.1 }),
@@ -58,8 +67,21 @@
     emissiveTube: new THREE.MeshBasicMaterial({ color: 0xf1f5f9 })
   };
 
+   // ⬇️ 3. REPLACE `function addBox(...)` RIGHT BELOW `MAT` WITH THIS:
   function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    let finalMat = mat;
+
+    if (mat && mat.map) {
+      finalMat = mat.clone();
+      finalMat.map = mat.map.clone();
+      finalMat.map.wrapS = THREE.RepeatWrapping;
+      finalMat.map.wrapT = THREE.RepeatWrapping;
+      const span = Math.max(w, d);
+      finalMat.map.repeat.set(Math.max(1, span / 4.0), Math.max(1, h / 4.0));
+      finalMat.map.needsUpdate = true;
+    }
+
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), finalMat);
     mesh.position.set(x, y, z);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
@@ -69,6 +91,7 @@
     }
     return mesh;
   }
+
 
   function addCyl(parent, rTop, rBot, h, segs, x, y, z, mat, solid = false, castShadow = true) {
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, segs), mat);
