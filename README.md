@@ -1,13 +1,19 @@
 # Site-19: SCP Containment Breach 3D
 A 3D SCP roleplay, stealth, and survival game set inside **Site-19** with full **PC**, **Mobile**, **Gamepad/Controller**, and **VR** support. Choose a Foundation or insurgent role, navigate high-security sectors, manage contraband and security clearance, survive containment breaches, and earn XP to unlock higher-tier roles.
----## 🎮 How to Play1. **Choose Your Role & Deploy:** Press **`M`** (or use the deployment screen on launch) to pick your role—starting as **Class-D** or **Civilian** at Level 1—and click **Deploy**. Left-click the 3D viewport on PC to lock your mouse look.2. **Survive & Advance Through Sectors:**
+---## 🎮 How to Play1. **Choose Your Role & Deploy**
+   Press **`M`** (or use the deployment screen on launch) to pick your role—starting as **Class-D** or **Civilian** at Level 1—and click **Deploy**. Left-click the 3D viewport on PC to lock your mouse look.
+2. **Survive & Advance Through Sectors**
    * **As Class-D:** You wake up inside **Cell D-01** of the **Class-D Containment Zone (CDCZ)** with `Wet_Eyes` active (extending your blink timer). Roam the Commons, Cafeteria, and Basketball Court, find or loot a **Level 2+ Keycard**, and unlock the North blast door to breach into **Sector 1**.
    * **As Civilian:** Deploy with **Expanded Pack** survival mode active (managing Hunger and Thirst alongside standard vitals).
-   * **As Foundation Staff / Security / MTF:** Patrol the facility, maintain order in CDCZ and Sector 1, subdue or arrest unruly Class-D personnel, and contain SCP breaches.3. **Earn XP & Unlock New Roles:** Every **100 XP = +1 Level**, saving automatically between runs:
+   * **As Foundation Staff / Security / MTF:** Patrol the facility, maintain order in CDCZ and Sector 1, subdue or arrest unruly Class-D personnel, and contain SCP breaches.
+3. **Earn XP & Unlock New Roles**
+   Every **100 XP = +1 Level**, saving automatically between runs:
    * **Defeat Hostile Guards / MTF:** `+35 XP`
    * **Defeat Other NPCs:** `+15 XP`
    * **Score a Basket on the CDCZ Court:** `+10 XP`
-   * **Survive in Site-19:** `+3 XP` every 60 seconds4. **Use the Post-Run Item Rift:** In-between runs (on the Role Selector or Death screen), open the **Item Rift** to stash **1 item (up to 4 points)** and carry it into your next deployment.
+   * **Survive in Site-19:** `+3 XP` every 60 seconds
+4. **Use the Post-Run Item Rift**
+   In-between runs (on the Role Selector or Death screen), open the **Item Rift** to stash **1 item (up to 4 points)** and carry it into your next deployment.
 ---## 🕹️ Controls & Multi-Platform Support
 Switch anytime between **PC**, **MOBILE**, **PAD** (Controller), and **VR** (WebXR or Stereoscopic Split-Screen) using the top-right corner bar.
 
@@ -58,5 +64,3 @@ Click the **`⚙️`** icon next to the top-right platform switcher to customize
 | **`CI`** / **`deltacommand`** (Chaos Insurgency) | Level 14–18 | `fists`, `P90`, `deagle`, `level4card` / `level5card`, `axe` / `scp-500` |
 | **`GOC`** / **`aplha1`** / **`SiD`** / **`EC`** / **`council108`** / **`O5`** | Level 20–35 | High-tier firearms, `level4card`–`OmniCard`, `scp-500`, `SCRAMBLE_goggles`, tactical armor |
 ---## 🗺️ Facility Sectors* **Class-D Containment Zone (CDCZ):** 12-cell block, central Commons lounge, Cafeteria & Dining Hall, playable indoor Basketball Court, Yellow Security Line checkpoint, and the **Level 2+ Blast Door** to Sector 1.* **Sector 1 (Light Containment & Research Wing):** Interconnected `+`, `T`, and `L` junctions leading to the **Research Lab** (5 Scientists), **Staff Cafeteria**, **Tiered Briefing Auditorium**, **MTF Firing Range** (3 MTF troopers), **O5 Command Sector Entrance** (**Level 5+ Keycard**), and **Sector 2 Entrance** (**Level 2+ Keycard**).
-
-
