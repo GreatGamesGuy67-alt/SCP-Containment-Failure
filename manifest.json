@@ -10,14 +10,8 @@
   "theme_color": "#0f172a",
   "icons": [
     {
-      "src": "./assets/wall.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "./assets/wall.png",
-      "sizes": "512x512",
+      "src": "./assets/logo.png",
+      "sizes": "250x250",
       "type": "image/png",
       "purpose": "any maskable"
     }
