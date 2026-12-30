@@ -24,6 +24,7 @@
   const MAT = {
     concreteFloor: new THREE.MeshStandardMaterial({ color: 0x333840, roughness: 0.85, metalness: 0.1 }),
     atriumTile: new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.55, metalness: 0.2 }),
+ ceiling: new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.82, metalness: 0.15 }),
     commonsCarpet: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.92, metalness: 0.05 }),
     concreteWall: new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.78, metalness: 0.12 }),
     darkTrim: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.6 }),
@@ -175,7 +176,19 @@
       }
     }
   );
-
+  loadResizedWallTexture(
+    ["../assets/ceiling.png", "../../assets/ceiling.png", "assets/ceiling.png"],
+    (colorTex, normalTex) => {
+      MAT.ceiling.color.setHex(0xffffff);
+      MAT.ceiling.map = colorTex;
+      MAT.ceiling.normalMap = normalTex;
+      MAT.ceiling.normalScale = new THREE.Vector2(1.0, 1.0);
+      MAT.ceiling.needsUpdate = true;
+      if (typeof renderer !== "undefined" && renderer.shadowMap) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+    }
+  );
   // 2. Scale UV coordinates per-box so 1 shared material tiles seamlessly with ZERO clones
   function applyBoxUVTiling(geom, w, h, d, tileSize = 1.2) {
     const uv = geom.attributes.uv;
@@ -202,8 +215,8 @@
 
   function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
     const geom = new THREE.BoxGeometry(w, h, d);
-    if (mat === MAT.concreteWall) {
-      applyBoxUVTiling(geom, w, h, d, 1.2);
+    if (mat === MAT.concreteWall || mat === MAT.ceiling) {
+      applyBoxUVTiling(geom, w, h, d, mat === MAT.ceiling ? 1.6 : 1.2);
     }
 
     const mesh = new THREE.Mesh(geom, mat);
@@ -217,27 +230,6 @@
     return mesh;
   }
 
-
-  function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    mesh.position.set(x, y, z);
-    mesh.castShadow = castShadow;
-    mesh.receiveShadow = true;
-
-    if (mat === MAT.concreteWall) {
-      mesh.userData.wallDims = { w: Math.max(w, d), h };
-      wallMeshes.push(mesh);
-      if (loadedWallTex) {
-        applyTiledTextureToMesh(mesh, loadedWallTex);
-      }
-    }
-
-    parent.add(mesh);
-    if (solid && typeof window.registerCollider === "function") {
-      window.registerCollider(mesh);
-    }
-    return mesh;
-  }
 
 
 
@@ -866,7 +858,7 @@
     addBox(mapContainer, 7.6, 0.05, 16.5, 0, 0.035, -5.0, MAT.commonsCarpet, false, false);
 
     // Ceiling (castShadow = false so overhead directional light casts crisp shadows inside!)
-    addBox(mapContainer, 24.4, 0.4, 42.0, 0, 4.4, -3.0, MAT.concreteWall, true, false);
+    addBox(mapContainer, 24.4, 0.4, 42.0, 0, 4.4, -3.0, MAT.ceiling, true, false);
 
     // Outer perimeter walls
     addBox(mapContainer, 0.5, 4.4, 42.0, -12.2, 2.2, -3.0, MAT.concreteWall, true);
@@ -952,7 +944,7 @@
     const courtCenterZ = 6.0;
 
     addBox(mapContainer, 24.0, 0.4, 15.0, courtCenterX, -0.2, courtCenterZ, MAT.courtWood, true, false);
-    addBox(mapContainer, 24.0, 0.4, 15.0, courtCenterX, 5.2, courtCenterZ, MAT.concreteWall, true, false);
+    addBox(mapContainer, 24.0, 0.4, 15.0, courtCenterX, 5.2, courtCenterZ, MAT.ceiling, true, false);
     addBox(mapContainer, 24.0, 5.2, 0.5, courtCenterX, 2.6, courtCenterZ - 7.5, MAT.concreteWall, true);
     addBox(mapContainer, 24.0, 5.2, 0.5, courtCenterX, 2.6, courtCenterZ + 7.5, MAT.concreteWall, true);
     addBox(mapContainer, 0.5, 5.2, 15.0, courtCenterX + 12.0, 2.6, courtCenterZ, MAT.concreteWall, true);
