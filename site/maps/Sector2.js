@@ -162,6 +162,7 @@
     }),
     wallLower: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.68, metalness: 0.22 }),
     wallUpper: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.62, metalness: 0.14 }),
+  ceiling: new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.82, metalness: 0.15 }),
     baseboardMetal: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.24, metalness: 0.88 }),
     baseboardTrim: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.18, metalness: 0.94 }),
     ventGalvanized: new THREE.MeshStandardMaterial({
@@ -208,9 +209,161 @@
     amberGlow: new THREE.MeshBasicMaterial({ color: 0xf59e0b }),
     bioGreen: new THREE.MeshBasicMaterial({ color: 0x22c55e })
   };
+  // 1. Auto-generate normalMap from a 128x128 canvas
+  function createNormalMapFromCanvas(sourceCanvas, strength = 2.2) {
+    const w = sourceCanvas.width;
+    const h = sourceCanvas.height;
+    const srcData = sourceCanvas.getContext("2d").getImageData(0, 0, w, h).data;
 
-  function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    const normCanvas = document.createElement("canvas");
+    normCanvas.width = w;
+    normCanvas.height = h;
+    const normCtx = normCanvas.getContext("2d");
+    const outImg = normCtx.createImageData(w, h);
+    const dst = outImg.data;
+
+    const heightAt = (x, y) => {
+      const wx = (x + w) % w;
+      const wy = (y + h) % h;
+      const idx = (wy * w + wx) * 4;
+      return (srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114) / 255;
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const tl = heightAt(x - 1, y - 1), t = heightAt(x, y - 1), tr = heightAt(x + 1, y - 1);
+        const l  = heightAt(x - 1, y),                             r  = heightAt(x + 1, y);
+        const bl = heightAt(x - 1, y + 1), b = heightAt(x, y + 1), br = heightAt(x + 1, y + 1);
+
+        const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
+        const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
+
+        let nx = -dX * strength, ny = -dY * strength, nz = 1.0;
+        const invLen = 1.0 / Math.hypot(nx, ny, nz);
+        nx *= invLen; ny *= invLen; nz *= invLen;
+
+        const outIdx = (y * w + x) * 4;
+        dst[outIdx]     = Math.round((nx * 0.5 + 0.5) * 255);
+        dst[outIdx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        dst[outIdx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        dst[outIdx + 3] = 255;
+      }
+    }
+    normCtx.putImageData(outImg, 0, 0);
+
+    const normalTex = new THREE.CanvasTexture(normCanvas);
+    normalTex.wrapS = THREE.RepeatWrapping;
+    normalTex.wrapT = THREE.RepeatWrapping;
+    normalTex.minFilter = THREE.LinearMipmapLinearFilter;
+    normalTex.magFilter = THREE.LinearFilter;
+    normalTex.generateMipmaps = true;
+    normalTex.needsUpdate = true;
+    return normalTex;
+  }
+
+  // 2. Load any .png, auto-resize to 128x128, and pass (colorTex, normalTex)
+  function loadPngTexture(paths, onReady) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    let idx = 0;
+
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = 128;
+      c.height = 128;
+      c.getContext("2d").drawImage(img, 0, 0, 128, 128);
+
+      const colorTex = new THREE.CanvasTexture(c);
+      colorTex.wrapS = THREE.RepeatWrapping;
+      colorTex.wrapT = THREE.RepeatWrapping;
+      colorTex.minFilter = THREE.LinearMipmapLinearFilter;
+      colorTex.magFilter = THREE.LinearFilter;
+      colorTex.generateMipmaps = true;
+      colorTex.colorSpace = THREE.SRGBColorSpace;
+      colorTex.needsUpdate = true;
+
+      onReady(colorTex, createNormalMapFromCanvas(c, 2.2));
+    };
+
+    img.onerror = () => {
+      idx++;
+      if (idx < paths.length) img.src = paths[idx];
+    };
+
+    img.src = paths[0];
+  }
+
+  // Connect wall.png -> MAT.wallUpper & MAT.wallLower
+  loadPngTexture(["../assets/wall.png", "../../assets/wall.png", "assets/wall.png"], (colorTex, normalTex) => {
+    MAT.wallUpper.color.setHex(0xffffff);
+    MAT.wallUpper.map = colorTex;
+    MAT.wallUpper.normalMap = normalTex;
+    MAT.wallUpper.normalScale = new THREE.Vector2(1.15, 1.15);
+    MAT.wallUpper.needsUpdate = true;
+
+    MAT.wallLower.color.setHex(0x94a3b8);
+    MAT.wallLower.map = colorTex;
+    MAT.wallLower.normalMap = normalTex;
+    MAT.wallLower.normalScale = new THREE.Vector2(1.15, 1.15);
+    MAT.wallLower.needsUpdate = true;
+
+    if (typeof renderer !== "undefined" && renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+  });
+
+  // Connect ceiling.png -> MAT.ceiling
+  loadPngTexture(["../assets/ceiling.png", "../../assets/ceiling.png", "assets/ceiling.png"], (colorTex, normalTex) => {
+    MAT.ceiling.color.setHex(0xffffff);
+    MAT.ceiling.map = colorTex;
+    MAT.ceiling.normalMap = normalTex;
+    MAT.ceiling.normalScale = new THREE.Vector2(1.0, 1.0);
+    MAT.ceiling.needsUpdate = true;
+
+    if (typeof renderer !== "undefined" && renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+  });
+
+  // Connect glass.png -> MAT.glass (with transparency & depthWrite = false so rooms behind stay visible)
+  loadPngTexture(["../assets/glass.png", "../../assets/glass.png", "assets/glass.png"], (colorTex) => {
+    colorTex.wrapS = THREE.ClampToEdgeWrapping;
+    colorTex.wrapT = THREE.ClampToEdgeWrapping;
+    colorTex.needsUpdate = true;
+
+    MAT.glass.color.setHex(0xffffff);
+    MAT.glass.map = colorTex;
+    MAT.glass.transparent = true;
+    MAT.glass.opacity = 0.55;
+    MAT.glass.depthWrite = false;
+    MAT.glass.needsUpdate = true;
+  });
+
+  function applyBoxUVTiling(geom, w, h, d, tileSize = 1.2) {
+    const uv = geom.attributes.uv;
+    const pos = geom.attributes.position;
+    const norm = geom.attributes.normal;
+    for (let i = 0; i < pos.count; i++) {
+      const nx = Math.abs(norm.getX(i));
+      const ny = Math.abs(norm.getY(i));
+      let u, v;
+      if (nx > 0.5) {
+        u = (pos.getZ(i) + d * 0.5) / tileSize;
+        v = (pos.getY(i) + h * 0.5) / tileSize;
+      } else if (ny > 0.5) {
+        u = (pos.getX(i) + w * 0.5) / tileSize;
+        v = (pos.getZ(i) + d * 0.5) / tileSize;
+      } else {
+        u = (pos.getX(i) + w * 0.5) / tileSize;
+        v = (pos.getY(i) + h * 0.5) / tileSize;
+      }
+      uv.setXY(i, u, v);
+    }
+    uv.needsUpdate = true;
+  }
+    function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
+    const geom = new THREE.BoxGeometry(w, h, d);
+    if (mat === MAT.wallUpper || mat === MAT.wallLower || mat === MAT.ceiling) {
+      applyBoxUVTiling(geom, w, h, d, mat === MAT.ceiling ? 1.6 : 1.2);
+    }
+
+    const mesh = new THREE.Mesh(geom, mat);
     mesh.position.set(x, y, z);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
@@ -219,6 +372,31 @@
       window.registerCollider(mesh);
     }
     return mesh;
+  }
+
+  // Connects glass panes cleanly to adjacent walls and splits wide glass into framed panels
+  function addFramedGlassWindow(parent, span, glassH, x, yCenter, z, isNS, solid = true, panelWidth = 2.2) {
+    const panels = Math.max(1, Math.round(span / panelWidth));
+    const step = span / panels;
+
+    // Top & bottom horizontal chrome sills connecting glass to upper/lower walls
+    if (isNS) {
+      addBox(parent, 0.22, 0.08, span, x, yCenter - glassH / 2, z, MAT.chrome, false);
+      addBox(parent, 0.22, 0.08, span, x, yCenter + glassH / 2, z, MAT.chrome, false);
+      addBox(parent, 0.08, glassH, span, x, yCenter, z, MAT.glass, solid, false);
+      for (let i = 0; i <= panels; i++) {
+        const pz = z - span / 2 + i * step;
+        addBox(parent, 0.20, glassH, 0.10, x, yCenter, pz, MAT.baseboardMetal, false);
+      }
+    } else {
+      addBox(parent, span, 0.08, 0.22, x, yCenter - glassH / 2, z, MAT.chrome, false);
+      addBox(parent, span, 0.08, 0.22, x, yCenter + glassH / 2, z, MAT.chrome, false);
+      addBox(parent, span, glassH, 0.08, x, yCenter, z, MAT.glass, solid, false);
+      for (let i = 0; i <= panels; i++) {
+        const px = x - span / 2 + i * step;
+        addBox(parent, 0.10, glassH, 0.20, px, yCenter, z, MAT.baseboardMetal, false);
+      }
+    }
   }
 
   function addCyl(parent, rTop, rBot, h, segs, x, y, z, mat, solid = false, castShadow = true) {
@@ -654,13 +832,13 @@
 
     // South observation window flush with the West corridor's North wall (Z = -3.2)
     addBox(parent, bw, 1.15, 0.40, bx, 0.575, bz + bd / 2, MAT.baseboardMetal, true);
-    addBox(parent, bw, 1.85, 0.08, bx, 2.08, bz + bd / 2, MAT.glass, true);
+    addFramedGlassWindow(parent, bw, 1.85, bx, 2.08, bz + bd / 2, false, true);
     addBox(parent, bw, 1.60, 0.40, bx, 3.80, bz + bd / 2, MAT.darkTrim, true);
 
     // East wall flush with the North corridor's West wall (X = -3.2):
     // Observation window on the North half + metallic entry door on the South half
     addBox(parent, 0.40, 1.15, 2.2, bx + bw / 2, 0.575, bz - 1.1, MAT.baseboardMetal, true);
-    addBox(parent, 0.08, 1.85, 2.2, bx + bw / 2, 2.08, bz - 1.1, MAT.glass, true);
+    addFramedGlassWindow(parent, 2.2, 1.85, bx + bw / 2, 2.08, bz - 1.1, true, true);
     addBox(parent, 0.40, 1.60, bd, bx + bw / 2, 3.80, bz, MAT.darkTrim, true);
     buildMetallicRoomDoor(parent, bx + bw / 2, bz + 1.1, Math.PI / 2, "SECURITY BOOTH", "#f59e0b");
 
@@ -694,7 +872,7 @@
 
     // Panoramic Observation Partition Dividing Lab & Executive Research Office
     addBox(parent, 0.24, 1.1, 10.0, cx - 2.0, 0.55, cz - 2.5, MAT.baseboardMetal, true);
-    addBox(parent, 0.06, 2.2, 10.0, cx - 2.0, 2.2, cz - 2.5, MAT.glass, false);
+    addFramedGlassWindow(parent, 10.0, 2.2, cx - 2.0, 2.2, cz - 2.5, true, false);
 
     const deskSpots = [
       [cx - 6.5, cz - 4.0],
@@ -799,11 +977,11 @@
 
     // Glass-walled South front with doorway opening onto the East Storage & Sample Wing
     addBox(parent, 5.8, 1.1, 0.3, cx - 4.1, 0.55, cz + d / 2, MAT.baseboardMetal, true);
-    addBox(parent, 5.8, 2.2, 0.06, cx - 4.1, 2.2, cz + d / 2, MAT.glass, false);
+    addFramedGlassWindow(parent, 5.8, 2.2, cx - 4.1, 2.2, cz + d / 2, false, false);
     addBox(parent, 5.8, 1.3, 0.3, cx - 4.1, 3.95, cz + d / 2, MAT.darkTrim, true);
 
     addBox(parent, 5.8, 1.1, 0.3, cx + 4.1, 0.55, cz + d / 2, MAT.baseboardMetal, true);
-    addBox(parent, 5.8, 2.2, 0.06, cx + 4.1, 2.2, cz + d / 2, MAT.glass, false);
+    addFramedGlassWindow(parent, 5.8, 2.2, cx + 4.1, 2.2, cz + d / 2, false, false);
     addBox(parent, 5.8, 1.3, 0.3, cx + 4.1, 3.95, cz + d / 2, MAT.darkTrim, true);
 
     buildMetallicRoomDoor(parent, cx, cz + d / 2, 0, "BIOLOGICAL SAMPLE LAB", "#22c55e");
@@ -967,7 +1145,7 @@
 
     // Wide Panoramic Observation Glass on the East wall (X = 30.0, Z = 37.2 to 43.0) looking straight into SCP-173's cell!
     addBox(parent, 0.45, 1.15, bd, 30.0, 0.575, bz, MAT.baseboardMetal, true);
-    addBox(parent, 0.08, 2.05, bd, 30.0, 2.175, bz, MAT.glass, true);
+    addFramedGlassWindow(parent, bd, 2.05, 30.0, 2.175, bz, true, true);
     addBox(parent, 0.45, 1.40, bd, 30.0, 3.90, bz, MAT.darkTrim, true);
 
     // Multi-Monitor Control Desk & Remote Blast-Door Override Switch inside Observation Booth
