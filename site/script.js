@@ -5812,7 +5812,41 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 2. WEB AUDIO SFX ENGINE (Footsteps, Gunshots, Jump Scares)
+  // 2. SAFE 15HZ LINE-OF-SIGHT RAYCAST THROTTLE
+  // =========================================================
+  const losResultCache = new Map();
+  const LOS_CHECK_INTERVAL_MS = 1000 / 15; // 15 checks per second
+
+  if (typeof THREE !== "undefined" && THREE.Raycaster && THREE.Raycaster.prototype.intersectObjects) {
+    const origIntersectObjects = THREE.Raycaster.prototype.intersectObjects;
+    THREE.Raycaster.prototype.intersectObjects = function (objects, recursive, optionalTarget) {
+      // Only throttle mid-range NPC Line-of-Sight checks (far between 4.5 and 36), never gunshots or E-interact
+      if (
+        !optionalTarget &&
+        this.far > 4.5 &&
+        this.far <= 36.0 &&
+        Array.isArray(objects) &&
+        objects.length > 4
+      ) {
+        const o = this.ray.origin;
+        const d = this.ray.direction;
+        const cacheKey = `${o.x.toFixed(1)},${o.z.toFixed(1)}>${d.x.toFixed(2)},${d.z.toFixed(2)}@${this.far.toFixed(0)}`;
+        const now = performance.now();
+        const entry = losResultCache.get(cacheKey);
+        if (entry && now - entry.time < LOS_CHECK_INTERVAL_MS) {
+          return entry.hits;
+        }
+        const hits = origIntersectObjects.call(this, objects, recursive, optionalTarget);
+        if (losResultCache.size > 250) losResultCache.clear();
+        losResultCache.set(cacheKey, { time: now, hits: hits });
+        return hits;
+      }
+      return origIntersectObjects.call(this, objects, recursive, optionalTarget);
+    };
+  }
+
+  // =========================================================
+  // 3. WEB AUDIO SFX ENGINE (Footsteps, Gunshots, Jump Scares)
   // =========================================================
   let audioCtx = null;
 
@@ -5836,7 +5870,6 @@ window.addEventListener("keydown", function (e) {
     const now = ctx.currentTime;
 
     if (type === "footstep") {
-      // Low thud footstep
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "triangle";
@@ -5849,7 +5882,6 @@ window.addEventListener("keydown", function (e) {
       osc.start(now);
       osc.stop(now + 0.1);
     } else if (type === "gunshot" || type === "deagle" || type === "P90" || type === "glock16") {
-      // Filtered white-noise burst + punchy low crack
       const duration = type === "deagle" ? 0.26 : type === "P90" ? 0.13 : 0.18;
       const bufferSize = Math.floor(ctx.sampleRate * duration);
       const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
@@ -5887,7 +5919,6 @@ window.addEventListener("keydown", function (e) {
       osc.stop(now + 0.12);
     } else if (type === "jumpscare") {
       if (!window.gameSettings.jumpScares) return;
-      // Harsh dissonant stinger
       [140, 149, 440, 622].forEach((freq) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -5904,7 +5935,6 @@ window.addEventListener("keydown", function (e) {
     }
   };
 
-  // Helper to trigger a visual + audio jump scare (respects Jump Scare Toggle)
   window.triggerJumpScare = function (flashColor = "rgba(220,38,38,0.45)") {
     if (!window.gameSettings.jumpScares) return;
     window.playGameSound("jumpscare", 1.0);
@@ -5924,7 +5954,6 @@ window.addEventListener("keydown", function (e) {
     }, 180);
   };
 
-  // Hook into weapon firing & melee for automatic SFX
   window.addEventListener("mousedown", (e) => {
     if (e.button === 0 && typeof canvas !== "undefined" && document.pointerLockElement === canvas) {
       const item = typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
@@ -5938,7 +5967,6 @@ window.addEventListener("keydown", function (e) {
     }
   });
 
-  // Hook jump scare into status toasts for SCP-096 & SCP-173 encounters
   if (typeof window.showStatusToast === "function") {
     const origToast = window.showStatusToast;
     window.showStatusToast = function (msg, color) {
@@ -5953,7 +5981,7 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 3. QUALITY / PERFORMANCE PRESETS (1 TO 5)
+  // 4. QUALITY / PERFORMANCE PRESETS (1 TO 5)
   // =========================================================
   const QUALITY_PRESETS = {
     1: {
@@ -5962,7 +5990,7 @@ window.addEventListener("keydown", function (e) {
       shadowsEnabled: false,
       shadowType: THREE.BasicShadowMap,
       mapSize: 512,
-      shadowInterval: 999, // Static only
+      shadowInterval: 999,
       pixelRatio: 0.65,
       fogDensity: 0.024,
       itemShadows: false
@@ -5973,7 +6001,7 @@ window.addEventListener("keydown", function (e) {
       shadowsEnabled: true,
       shadowType: THREE.BasicShadowMap,
       mapSize: 512,
-      shadowInterval: 999, // Updates only on map load
+      shadowInterval: 999,
       pixelRatio: 0.9,
       fogDensity: 0.018,
       itemShadows: false
@@ -5984,7 +6012,7 @@ window.addEventListener("keydown", function (e) {
       shadowsEnabled: true,
       shadowType: THREE.PCFShadowMap,
       mapSize: 1024,
-      shadowInterval: 0.1, // Updates 10x/sec
+      shadowInterval: 0.1,
       pixelRatio: 1.15,
       fogDensity: 0.014,
       itemShadows: false
@@ -5995,7 +6023,7 @@ window.addEventListener("keydown", function (e) {
       shadowsEnabled: true,
       shadowType: THREE.PCFSoftShadowMap,
       mapSize: 1024,
-      shadowInterval: 0.05, // Updates 20x/sec
+      shadowInterval: 0.05,
       pixelRatio: 1.35,
       fogDensity: 0.012,
       itemShadows: true
@@ -6006,7 +6034,7 @@ window.addEventListener("keydown", function (e) {
       shadowsEnabled: true,
       shadowType: THREE.PCFSoftShadowMap,
       mapSize: 2048,
-      shadowInterval: 0, // Every frame autoUpdate
+      shadowInterval: 0,
       pixelRatio: 1.5,
       fogDensity: 0.01,
       itemShadows: true
@@ -6040,7 +6068,6 @@ window.addEventListener("keydown", function (e) {
       if (scene.fog && scene.fog.isFogExp2) {
         scene.fog.density = preset.fogDensity;
       }
-      // Update all existing lights & item shadow casters in the active map
       scene.traverse((obj) => {
         if (obj.isLight && obj.shadow) {
           obj.castShadow = preset.shadowsEnabled;
@@ -6064,7 +6091,7 @@ window.addEventListener("keydown", function (e) {
   };
 
   // =========================================================
-  // 4. SIMULATION DISTANCE CULLING (NPCs, Items & Distant Props)
+  // 5. SIMULATION DISTANCE CULLING (NPCs, Items & Distant Props)
   // =========================================================
   const suspendedNPCs = [];
   let simCullTimer = 0;
@@ -6072,20 +6099,18 @@ window.addEventListener("keydown", function (e) {
   function updateSimulationDistance(dt) {
     if (typeof Player_X === "undefined" || typeof Player_Z === "undefined") return;
     simCullTimer += dt;
-    if (simCullTimer < 0.25) return; // Check 4 times per second for minimal overhead
+    if (simCullTimer < 0.25) return;
     simCullTimer = 0;
 
     const maxDist = Math.max(10, Math.min(80, Number(window.gameSettings.simDistance) || 35));
     const maxDistSq = maxDist * maxDist;
     const wakeDistSq = (maxDist * 0.92) * (maxDist * 0.92);
 
-    // 1. Freeze & hide distant non-pursuing NPCs so they don't run A* or raycasts
     if (Array.isArray(activeNPCs)) {
       for (let i = activeNPCs.length - 1; i >= 0; i--) {
         const npc = activeNPCs[i];
         if (!npc || !npc.group) continue;
 
-        // Keep actively hunting SCPs, hostile guards, or followers simulated so chases never break
         const isActivePursuer =
           npc.hostile ||
           npc.isFollowingPlayer ||
@@ -6111,7 +6136,6 @@ window.addEventListener("keydown", function (e) {
       }
     }
 
-    // 2. Wake suspended NPCs back up when player walks within range
     for (let i = suspendedNPCs.length - 1; i >= 0; i--) {
       const npc = suspendedNPCs[i];
       if (!npc || !npc.group || !npc.group.parent) {
@@ -6128,7 +6152,6 @@ window.addEventListener("keydown", function (e) {
       }
     }
 
-    // 3. Hide distant floor items outside simulation radius
     if (Array.isArray(window.worldItems)) {
       for (let i = 0; i < window.worldItems.length; i++) {
         const item = window.worldItems[i];
@@ -6141,10 +6164,9 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 5. GEAR BUTTON NEXT TO CONTROLS MENU & SETTINGS MODAL
+  // 6. GEAR BUTTON NEXT TO CONTROLS MENU & SETTINGS MODAL
   // =========================================================
   function injectGearButtonAndModal() {
-    // Attach Gear button right inside #platform-corner-bar (next to PC | MOBILE | PAD | VR)
     const cornerBar = document.getElementById("platform-corner-bar");
     if (cornerBar && !document.getElementById("settings-gear-btn")) {
       const gearBtn = document.createElement("button");
@@ -6160,7 +6182,6 @@ window.addEventListener("keydown", function (e) {
       cornerBar.appendChild(gearBtn);
     }
 
-    // Build the Settings Modal
     if (document.getElementById("game-settings-modal")) return;
 
     const modal = document.createElement("div");
@@ -6304,7 +6325,7 @@ window.addEventListener("keydown", function (e) {
   };
 
   // =========================================================
-  // 6. PER-FRAME FOOTSTEP AUDIO, SIM DISTANCE & SHADOW THROTTLE
+  // 7. PER-FRAME FOOTSTEP AUDIO, SIM DISTANCE & SHADOW THROTTLE
   // =========================================================
   let lastFootstepX = typeof Player_X !== "undefined" ? Player_X : 0;
   let lastFootstepZ = typeof Player_Z !== "undefined" ? Player_Z : 0;
@@ -6312,21 +6333,17 @@ window.addEventListener("keydown", function (e) {
 
   if (typeof window.registerEngineFrameHook === "function") {
     window.registerEngineFrameHook(function (dt) {
-      // Ensure gear button stays attached even if corner bar initializes late
       if (!document.getElementById("settings-gear-btn")) {
         injectGearButtonAndModal();
       }
 
-      // 1. Distance-based simulation & render culling
       updateSimulationDistance(dt);
 
-      // 2. Footstep sound based on actual ground distance traveled
       if (typeof Player_X !== "undefined" && typeof isGrounded !== "undefined" && isGrounded) {
         const moved = Math.hypot(Player_X - lastFootstepX, Player_Z - lastFootstepZ);
         lastFootstepX = Player_X;
         lastFootstepZ = Player_Z;
 
-        // Ignore teleports/map switches (> 4m in one frame)
         if (moved > 0.001 && moved < 4.0) {
           stepDistanceAccum += moved;
           const stepStride = typeof isCrouching !== "undefined" && isCrouching ? 1.55 : 2.15;
@@ -6338,7 +6355,6 @@ window.addEventListener("keydown", function (e) {
         }
       }
 
-      // 3. Throttled shadow updates based on Quality Slider (1-5)
       const lvl = window.gameSettings.qualityLevel || 3;
       if (lvl >= 3 && lvl <= 4 && renderer && renderer.shadowMap.enabled) {
         shadowRefreshTimer += dt;
@@ -6351,23 +6367,17 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 7. GPU MEMORY CLEANUP & QUALITY SYNC ON SECTOR UNLOAD
+  // 8. SAFE GEOMETRY CLEANUP & QUALITY SYNC ON SECTOR UNLOAD
   // =========================================================
   if (typeof window.LoadCurrentMap === "function") {
     const prevLoadMap = window.LoadCurrentMap;
     window.LoadCurrentMap = function () {
       suspendedNPCs.length = 0;
+      losResultCache.clear();
       if (typeof mapContainer !== "undefined" && mapContainer) {
         mapContainer.traverse((obj) => {
-          if (obj.isMesh) {
-            if (obj.geometry) obj.geometry.dispose();
-            if (obj.material) {
-              if (Array.isArray(obj.material)) {
-                obj.material.forEach((m) => m.dispose && m.dispose());
-              } else if (obj.material.dispose) {
-                obj.material.dispose();
-              }
-            }
+          if (obj.isMesh && obj.geometry) {
+            obj.geometry.dispose();
           }
         });
       }
