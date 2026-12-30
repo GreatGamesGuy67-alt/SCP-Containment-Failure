@@ -6753,3 +6753,389 @@ window.addEventListener("keydown", function (e) {
     true // Capture phase so it runs before all other mousedown listeners
   );
 })();
+/*=========================================================/
+/====[ STAFF VIAL [F]/MOBILE + KID-FRIENDLY MODE ]=========/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const NON_STAFF_ROLES = new Set([
+    "classD",
+    "Class-D",
+    "civilian",
+    "CI",
+    "deltacommand"
+  ]);
+
+  function isFoundationStaffRole() {
+    return typeof Player !== "undefined" && !NON_STAFF_ROLES.has(Player);
+  }
+
+  // =========================================================
+  // 1. UNIFIED STAFF SILENT VIAL & SAMPLE COLLECTION (PC, [F], MOBILE)
+  // =========================================================
+  if (typeof performMeleeOrUseAction === "function") {
+    const origPerformMeleeOrUse = performMeleeOrUseAction;
+    window.performMeleeOrUseAction = function () {
+      if (
+        typeof isDead !== "undefined" && !isDead &&
+        typeof isMenuOpen !== "undefined" && !isMenuOpen &&
+        typeof isChatOpen !== "undefined" && !isChatOpen &&
+        typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+      ) {
+        const activeItem = hotbar_items[item_held];
+
+        if ((activeItem === "vial" || activeItem === "008stained_vial") && Array.isArray(activeNPCs)) {
+          const forward = new THREE.Vector3(-Math.sin(Player_Yaw), 0, -Math.cos(Player_Yaw)).normalize();
+          let targetNPC = null;
+          let bestDist = 2.8;
+
+          for (let i = 0; i < activeNPCs.length; i++) {
+            const npc = activeNPCs[i];
+            if (!npc || npc.isDead || npc.isSCP) continue;
+            const dx = npc.group.position.x - Player_X;
+            const dz = npc.group.position.z - Player_Z;
+            const dist = Math.hypot(dx, dz);
+            if (dist <= bestDist) {
+              const dir = new THREE.Vector3(dx, 0, dz).normalize();
+              if (forward.dot(dir) > 0.45) {
+                bestDist = dist;
+                targetNPC = npc;
+              }
+            }
+          }
+
+          if (targetNPC) {
+            const staff = isFoundationStaffRole();
+
+            // Normal vial used on an infected/zombie NPC collects a sample -> 008stained_vial!
+            if (activeItem === "vial" && (targetNPC.isZombie || targetNPC.infected008)) {
+              hotbar_items[item_held] = "008stained_vial";
+              if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+              if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+              if (typeof window.showStatusToast === "function") {
+                window.showStatusToast(
+                  window.gameSettings?.kidFriendly ? "🧪 Collected slime sample!" : "🧪 Collected SCP-008 sample into vial!",
+                  "#22c55e"
+                );
+              }
+              return;
+            }
+
+            // Consume the vial
+            hotbar_items[item_held] = item_held === 0 && Player === "classD" ? "fists" : null;
+            if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+            if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+
+            // Staff: calm use (NO "!" icon above target, no guard aggro)
+            // Non-staff: target reacts & nearby guards in LOS alert
+            if (staff) {
+              targetNPC.hostile = false;
+              if (targetNPC.alertSprite) targetNPC.alertSprite.visible = false;
+            } else {
+              targetNPC.hostile = true;
+              if (typeof window.alertGuardsInLineOfSight === "function") {
+                window.alertGuardsInLineOfSight(targetNPC);
+              }
+            }
+
+            if (activeItem === "008stained_vial") {
+              targetNPC.infected008 = true;
+              targetNPC.infectionTimer = 4.0;
+              if (typeof window.showStatusToast === "function") {
+                window.showStatusToast(
+                  staff
+                    ? `🧪 Administered sample to ${targetNPC.id}.`
+                    : `🧪 Struck ${targetNPC.id} with sample vial!`,
+                  staff ? "#38bdf8" : "#ef4444"
+                );
+              }
+            } else if (typeof window.showStatusToast === "function") {
+              window.showStatusToast(`🧪 Used sample vial on ${targetNPC.id}.`, "#22c55e");
+            }
+            return;
+          }
+        }
+      }
+
+      return origPerformMeleeOrUse.apply(this, arguments);
+    };
+  }
+
+  // =========================================================
+  // 2. KID-FRIENDLY MODE: ITEM NAMES, NERF BLASTERS & SAFE VISUALS
+  // =========================================================
+  window.gameSettings = window.gameSettings || {};
+  if (typeof window.gameSettings.kidFriendly !== "boolean") {
+    window.gameSettings.kidFriendly = false;
+  }
+
+  const KID_ITEM_NAMES = {
+    "glass-shiv": "sword",
+    glock16: "nerf gun",
+    deagle: "mega nerf gun",
+    P90: "rapid nerf gun",
+    "302cal_ammo": "foam darts",
+    "50cal_ammo": "mega darts",
+    "008stained_vial": "slime vial"
+  };
+
+  window.getDisplayItemName = function (itemName) {
+    if (!itemName) return "Empty";
+    if (window.gameSettings && window.gameSettings.kidFriendly && KID_ITEM_NAMES[itemName]) {
+      return KID_ITEM_NAMES[itemName];
+    }
+    return itemName;
+  };
+
+  // Override 3D item mesh builder:
+  // - Guns become bright blue/orange Nerf blasters when Kid-Friendly is ON
+  // - glass-shiv keeps its exact original appearance (only renamed to "sword")
+  if (typeof createItemMesh === "function") {
+    const origCreateItemMesh = createItemMesh;
+    window.createItemMesh = function (itemName) {
+      if (
+        window.gameSettings &&
+        window.gameSettings.kidFriendly &&
+        (itemName === "glock16" || itemName === "deagle" || itemName === "P90")
+      ) {
+        const g = new THREE.Group();
+        const nerfBlue = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.45, metalness: 0.1 });
+        const nerfOrange = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4, metalness: 0.1 });
+        const nerfYellow = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
+
+        if (itemName === "glock16") {
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.068, 0.24), nerfBlue);
+          body.position.set(0, 0.04, 0.04);
+          const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.04, 12), nerfOrange);
+          tip.rotation.x = Math.PI / 2;
+          tip.position.set(0, 0.04, 0.17);
+          const grip = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.13, 0.058), nerfOrange);
+          grip.position.set(0, -0.03, -0.04);
+          grip.rotation.x = 0.22;
+          g.add(body, tip, grip);
+        } else if (itemName === "deagle") {
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.08, 0.31), nerfOrange);
+          body.position.set(0, 0.045, 0.05);
+          const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.09, 14), nerfYellow);
+          drum.rotation.x = Math.PI / 2;
+          drum.position.set(0, 0.04, 0.03);
+          const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.045, 12), nerfBlue);
+          tip.rotation.x = Math.PI / 2;
+          tip.position.set(0, 0.045, 0.21);
+          const grip = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.14, 0.064), nerfBlue);
+          grip.position.set(0, -0.035, -0.05);
+          grip.rotation.x = 0.24;
+          g.add(body, drum, tip, grip);
+        } else {
+          // P90 -> Rapid Nerf Blaster with top dart drum
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.14, 0.46), nerfBlue);
+          const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.045, 18), nerfOrange);
+          drum.position.set(0, 0.085, 0.02);
+          const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.08, 12), nerfOrange);
+          muzzle.rotation.x = Math.PI / 2;
+          muzzle.position.set(0, 0.02, 0.26);
+          g.add(body, drum, muzzle);
+        }
+
+        g.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+          }
+        });
+        return g;
+      }
+
+      return origCreateItemMesh.apply(this, arguments);
+    };
+  }
+
+  // Filter status toasts & death screen text when Kid-Friendly Mode is ON
+  function sanitizeKidText(str) {
+    if (!window.gameSettings?.kidFriendly || typeof str !== "string") return str;
+    return str
+      .replace(/\bglass-shiv\b/gi, "sword")
+      .replace(/\bglock16\b/gi, "nerf gun")
+      .replace(/\bGlock-16\b/g, "Nerf Gun")
+      .replace(/\bdeagle\b/gi, "mega nerf gun")
+      .replace(/\bDesert Eagle \.50\b/g, "Mega Nerf Gun")
+      .replace(/\bP90\b/g, "rapid nerf gun")
+      .replace(/\bFN P90 SMG\b/g, "Rapid Nerf Gun")
+      .replace(/\b302cal_ammo\b/gi, "foam darts")
+      .replace(/\b50cal_ammo\b/gi, "mega darts")
+      .replace(/\b008stained_vial\b/gi, "slime vial")
+      .replace(/Neck snapped by/gi, "Tagged out by")
+      .replace(/Eliminated by/gi, "Tagged out by")
+      .replace(/Terminated by/gi, "Tagged out by")
+      .replace(/Shot by/gi, "Nerf-tagged by")
+      .replace(/Incinerated by/gi, "Toasted by")
+      .replace(/Cured of the Pestilence by/gi, "Tagged by")
+      .replace(/\[ SUBJECT TERMINATED \]/g, "[ TAGGED OUT! ]")
+      .replace(/HEADSHOT!/gi, "DIRECT HIT!")
+      .replace(/SCP-008/g, "Slime Bug");
+  }
+
+  if (typeof window.showStatusToast === "function") {
+    const prevToast = window.showStatusToast;
+    window.showStatusToast = function (msg, color) {
+      return prevToast.call(this, sanitizeKidText(msg), color);
+    };
+  }
+
+  // Refresh held viewmodel + world item meshes when toggling Kid-Friendly Mode
+  function refreshAllItemVisualsForKidMode() {
+    if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+
+    if (Array.isArray(window.worldItems) && typeof mapContainer !== "undefined") {
+      for (let i = 0; i < window.worldItems.length; i++) {
+        const oldItem = window.worldItems[i];
+        if (!oldItem || !oldItem.userData?.itemName) continue;
+        const name = oldItem.userData.itemName;
+        if (name === "glock16" || name === "deagle" || name === "P90") {
+          const replacement = window.createItemMesh(name);
+          replacement.position.copy(oldItem.position);
+          replacement.rotation.copy(oldItem.rotation);
+          replacement.userData = Object.assign({}, oldItem.userData);
+          mapContainer.remove(oldItem);
+          mapContainer.add(replacement);
+          window.worldItems[i] = replacement;
+        }
+      }
+    }
+
+    // Relabel visible hotbar slots immediately
+    const hotbarEl = document.getElementById("hud-hotbar");
+    if (hotbarEl && Array.isArray(hotbar_items)) {
+      const slots = hotbarEl.children;
+      for (let i = 0; i < slots.length && i < hotbar_items.length; i++) {
+        const labelDiv = slots[i].children[1];
+        if (labelDiv) labelDiv.textContent = window.getDisplayItemName(hotbar_items[i]);
+      }
+    }
+  }
+
+  // Keep Kid-Friendly visual overrides synced (lime slime vignette instead of red blood vignette, etc.)
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(function () {
+      if (!window.gameSettings?.kidFriendly) return;
+
+      // Force jump scares off while Kid-Friendly is active
+      if (window.gameSettings.jumpScares) {
+        window.gameSettings.jumpScares = false;
+      }
+
+      // Change SCP-008 red vignette to bright green slime vignette
+      const vig = document.getElementById("scp008-vignette-overlay");
+      if (
+        vig &&
+        vig.style.opacity !== "0" &&
+        (vig.style.background.includes("185, 28, 28") ||
+          vig.style.background.includes("185,28,28") ||
+          vig.style.background.includes("127,29,29") ||
+          vig.style.background.includes("127, 29, 29"))
+      ) {
+        vig.style.background = "radial-gradient(circle, rgba(34,197,94,0) 52%, rgba(22,163,74,0.45) 100%)";
+      }
+
+      // Update Ammo HUD & Death Screen text if visible
+      const ammoHud = document.getElementById("weapon-ammo-hud");
+      if (ammoHud && ammoHud.style.display === "block") {
+        ammoHud.innerHTML = sanitizeKidText(ammoHud.innerHTML);
+      }
+
+      const deathScreen = document.getElementById("death-screen");
+      if (deathScreen && deathScreen.style.display === "flex") {
+        const h1 = deathScreen.querySelector("h1");
+        const sub = deathScreen.querySelector("div");
+        if (h1 && h1.textContent.includes("TERMINATED")) h1.textContent = "[ TAGGED OUT! ]";
+        if (sub) sub.textContent = sanitizeKidText(sub.textContent);
+      }
+    });
+  }
+
+  // =========================================================
+  // 3. INJECT KID-FRIENDLY TOGGLE INTO SETTINGS GEAR MODAL
+  // =========================================================
+  function injectKidFriendlyOption() {
+    const modal = document.getElementById("game-settings-modal");
+    if (!modal || document.getElementById("set-kidfriendly-row")) return;
+
+    const jsBtn = modal.querySelector("#set-jumpscare-btn");
+    const jsRow = jsBtn ? jsBtn.parentElement : null;
+    if (!jsRow || !jsRow.parentElement) return;
+
+    const row = document.createElement("div");
+    row.id = "set-kidfriendly-row";
+    row.style.cssText =
+      "margin-bottom:12px;background:#1e293b;padding:11px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;";
+    row.innerHTML = `
+      <div>
+        <div style="font-weight:bold;color:#e2e8f0;">🧸 Kid-Friendly Mode</div>
+        <div style="font-size:11px;color:#94a3b8;">Nerf guns, sword rename, slime effects & no jump scares</div>
+      </div>
+      <button id="set-kidfriendly-btn" style="padding:6px 14px;border-radius:6px;border:none;font-weight:bold;cursor:pointer;font-family:monospace;">OFF</button>
+    `;
+
+    jsRow.parentElement.insertBefore(row, jsRow);
+
+    const kfBtn = row.querySelector("#set-kidfriendly-btn");
+    const syncKidBtn = () => {
+      const on = !!window.gameSettings.kidFriendly;
+      kfBtn.textContent = on ? "ON" : "OFF";
+      kfBtn.style.background = on ? "#38bdf8" : "#475569";
+      kfBtn.style.color = on ? "#082f49" : "#f8fafc";
+
+      if (on && jsBtn) {
+        window.gameSettings.jumpScares = false;
+        jsBtn.textContent = "OFF (KID)";
+        jsBtn.style.background = "#475569";
+        jsBtn.style.color = "#cbd5e1";
+      }
+    };
+
+    kfBtn.onclick = () => {
+      window.gameSettings.kidFriendly = !window.gameSettings.kidFriendly;
+      if (window.gameSettings.kidFriendly) {
+        window.gameSettings.jumpScares = false;
+      }
+      try {
+        localStorage.setItem("scp_cf_settings_v1", JSON.stringify(window.gameSettings));
+      } catch (e) {}
+      syncKidBtn();
+      refreshAllItemVisualsForKidMode();
+    };
+
+    // Also block turning Jump Scares ON while Kid-Friendly Mode is active
+    if (jsBtn) {
+      const prevJsClick = jsBtn.onclick;
+      jsBtn.onclick = function () {
+        if (window.gameSettings.kidFriendly) {
+          if (typeof window.showStatusToast === "function") {
+            window.showStatusToast("🧸 Jump Scares stay OFF while Kid-Friendly Mode is ON.", "#38bdf8");
+          }
+          syncKidBtn();
+          return;
+        }
+        if (prevJsClick) prevJsClick.apply(this, arguments);
+        syncKidBtn();
+      };
+    }
+
+    syncKidBtn();
+  }
+
+  if (typeof window.toggleSettingsModal === "function") {
+    const prevToggle = window.toggleSettingsModal;
+    window.toggleSettingsModal = function () {
+      const res = prevToggle.apply(this, arguments);
+      injectKidFriendlyOption();
+      return res;
+    };
+  }
+
+  injectKidFriendlyOption();
+  if (window.gameSettings.kidFriendly) {
+    refreshAllItemVisualsForKidMode();
+  }
+})();
