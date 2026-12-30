@@ -19,22 +19,13 @@
   let courtScore = { home: 0, away: 0 };
   let scoreboardSprite = null;
   let basketScoreCooldown = 0;
-// ⬇️ 1. PASTE TEXTURE LOADER HERE (Right above `const MAT = {`)
-  const texLoader = new THREE.TextureLoader();
-  const wallTexture = texLoader.load("../assets/wall.png", () => {
-    if (typeof renderer !== "undefined" && renderer.shadowMap) {
-      renderer.shadowMap.needsUpdate = true;
-    }
-  });
-  wallTexture.wrapS = THREE.RepeatWrapping;
-  wallTexture.wrapT = THREE.RepeatWrapping;
-  wallTexture.colorSpace = THREE.SRGBColorSpace;
-  // High-poly reusable PBR Materials
+
+  // High-poly reusable PBR Materials (starts visible gray so walls are never black while loading)
   const MAT = {
     concreteFloor: new THREE.MeshStandardMaterial({ color: 0x333840, roughness: 0.85, metalness: 0.1 }),
     atriumTile: new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.55, metalness: 0.2 }),
     commonsCarpet: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.92, metalness: 0.05 }),
-    concreteWall: new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.78, metalness: 0.12 }),
+    concreteWall: new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.78, metalness: 0.12 }),
     darkTrim: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.6 }),
     steel: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.85 }),
     chrome: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.14, metalness: 0.95 }),
@@ -67,30 +58,74 @@
     emissiveTube: new THREE.MeshBasicMaterial({ color: 0xf1f5f9 })
   };
 
-   // ⬇️ 3. REPLACE `function addBox(...)` RIGHT BELOW `MAT` WITH THIS:
-  function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
-    let finalMat = mat;
+  // Track all walls so wall.png tiles onto every wall even if the map finishes building before download completes
+  const wallMeshes = [];
+  let loadedWallTex = null;
 
-    if (mat && mat.map) {
-      finalMat = mat.clone();
-      finalMat.map = mat.map.clone();
-      finalMat.map.wrapS = THREE.RepeatWrapping;
-      finalMat.map.wrapT = THREE.RepeatWrapping;
-      const span = Math.max(w, d);
-      finalMat.map.repeat.set(Math.max(1, span / 4.0), Math.max(1, h / 4.0));
-      finalMat.map.needsUpdate = true;
+  function applyTiledTextureToMesh(mesh, tex) {
+    const { w, h } = mesh.userData.wallDims || { w: 4, h: 4 };
+    const mat = MAT.concreteWall.clone();
+    mat.color.setHex(0xffffff);
+    mat.map = tex.clone();
+    mat.map.wrapS = THREE.RepeatWrapping;
+    mat.map.wrapT = THREE.RepeatWrapping;
+    mat.map.minFilter = THREE.LinearFilter;
+    mat.map.generateMipmaps = false;
+    mat.map.colorSpace = THREE.SRGBColorSpace;
+    mat.map.repeat.set(Math.max(1, w / 1.2), Math.max(1, h / 1.2));
+    mat.map.needsUpdate = true;
+    mat.needsUpdate = true;
+    mesh.material = mat;
+  }
+
+  const texLoader = new THREE.TextureLoader();
+  function onWallTexLoaded(tex) {
+    loadedWallTex = tex;
+    for (let i = 0; i < wallMeshes.length; i++) {
+      applyTiledTextureToMesh(wallMeshes[i], tex);
     }
+    if (typeof renderer !== "undefined" && renderer.shadowMap) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+  }
 
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), finalMat);
+  texLoader.load(
+    "../assets/wall.png",
+    onWallTexLoaded,
+    undefined,
+    () =>
+      texLoader.load(
+        "../../assets/wall.png",
+        onWallTexLoaded,
+        undefined,
+        () =>
+          texLoader.load("assets/wall.png", onWallTexLoaded, undefined, (err) => {
+            console.error("Could not load wall.png from ../assets/, ../../assets/, or assets/:", err);
+          })
+      )
+  );
+
+  function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     mesh.position.set(x, y, z);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
+
+    if (mat === MAT.concreteWall) {
+      mesh.userData.wallDims = { w: Math.max(w, d), h };
+      wallMeshes.push(mesh);
+      if (loadedWallTex) {
+        applyTiledTextureToMesh(mesh, loadedWallTex);
+      }
+    }
+
     parent.add(mesh);
     if (solid && typeof window.registerCollider === "function") {
       window.registerCollider(mesh);
     }
     return mesh;
   }
+
 
 
   function addCyl(parent, rTop, rBot, h, segs, x, y, z, mat, solid = false, castShadow = true) {
