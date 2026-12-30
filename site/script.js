@@ -6254,7 +6254,7 @@ window.addEventListener("keydown", function (e) {
     const modal = document.createElement("div");
     modal.id = "game-settings-modal";
     modal.style.cssText =
-      "position:fixed;inset:0;background:rgba(2,6,23,0.78);display:none;align-items:center;justify-content:center;z-index:9700;font-family:monospace;";
+      "position:fixed;inset:0;background:rgba(2,6,23,0.78);display:none;align-items:center;justify-content:center;z-index:9901;font-family:monospace;";
 
     modal.innerHTML = `
       <div style="background:#0f172a;border:2px solid #38bdf8;border-radius:12px;padding:20px;width:410px;max-width:92vw;color:#f8fafc;box-shadow:0 12px 32px rgba(0,0,0,0.65);">
