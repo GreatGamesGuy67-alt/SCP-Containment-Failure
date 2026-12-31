@@ -7192,63 +7192,242 @@ window.addEventListener("keydown", function (e) {
     "GOC"
   ]);
 
-  const AMBIENT_DIALOGUE = {
+  // =========================================================
+  // 1. SECTOR METADATA & SECTOR-SPECIFIC DIALOGUE POOLS
+  // =========================================================
+  const SECTOR_INFO = {
+    CDCZ: {
+      name: "Class-D Containment Zone (CDCZ)",
+      summary: "We're inside the Class-D Containment Zone. Keep behind the yellow line unless escorted.",
+      advice: "You'll need at least a Level 2 keycard to get past the North checkpoint into Sector 1."
+    },
+    Sector1: {
+      name: "Sector 1 (Light Containment & Research Wing)",
+      summary: "This is Sector 1—home to the Research Lab, Staff Cafe, Briefing Auditorium, and MTF Firing Range.",
+      advice: "Sector 2 requires Level 2 clearance, while the O5 Command gate requires Level 5."
+    },
+    Sector2: {
+      name: "Sector 2 (Containment & Research Hub)",
+      summary: "You're in Sector 2, right between the Research Labs, Bio Lab, and SCP-173's containment airlock.",
+      advice: "Check the North-West lab if you need to upgrade a Level 2 card to Level 3 for the Elevator."
+    },
+    Sector3: {
+      name: "Sector 3 (Heavy Containment Zone)",
+      summary: "This is Sector 3—Heavy Containment. High-risk anomalies are housed behind these bulkheads.",
+      advice: "Stay alert, keep SCRAMBLE gear or medkits ready, and watch every corner."
+    },
+    Sector4: {
+      name: "Sector 4 (High-Command & Deep Facility Wing)",
+      summary: "You're in Sector 4, the deepest administrative and emergency command level of Site-19.",
+      advice: "Only top-clearance personnel belong down here. Watch for elite patrols."
+    },
+    elevator: {
+      name: "Site-19 Transit Elevator",
+      summary: "We're inside the main vertical transit elevator connecting the facility sectors.",
+      advice: "Stand clear of the doors until the lift reaches its destination floor."
+    },
+    outside: {
+      name: "Surface Perimeter (Outside Site-19)",
+      summary: "We made it outside to the Site-19 surface perimeter!",
+      advice: "Watch your hunger and thirst out here—and keep an eye out for Chaos Insurgency or GOC squads."
+    },
+    outside_earth: {
+      name: "Off-World / Extradimensional Sector",
+      summary: "We're no longer on standard Earth terrain—this is an off-world anomaly zone.",
+      advice: "Conserve your supplies and stay close to cover; extraction isn't guaranteed here."
+    }
+  };
+
+  function getCurrentSectorKey() {
+    if (typeof current_map === "string" && SECTOR_INFO[current_map]) {
+      return current_map;
+    }
+    return typeof current_map === "string" && current_map ? current_map : "Sector2";
+  }
+
+  const SECTOR_AMBIENT_DIALOGUE = {
+    CDCZ: {
+      "guard->guard": [
+        ["Keep eyes on the Yellow Line. Inmates are restless today.", "Copy. Anyone crosses without escort gets stopped."],
+        ["Did you check the cell block after lights-on?", "All twelve cells accounted for."],
+        ["Watch the Commons and basketball court.", "Roger that, keeping a close eye on them."],
+        ["Make sure the North airlock stays locked.", "Level 2 lock is green and holding."]
+      ],
+      "scientest->guard": [
+        ["I'm here to select two Class-D subjects for testing.", "Keep behind the line until I clear the gate, Doctor."],
+        ["Are the inmates behaving today?", "Quiet so far, just keep your keycard tucked away."],
+        ["I need an escort to the Sector 1 lab.", "Right behind you once shift relief arrives."]
+      ],
+      "guard->classD": [
+        ["Stay behind that yellow line, D-Class!", "Alright, alright, I'm backing up!"],
+        ["Keep your hands visible in the Commons.", "Just heading over to the cafeteria."],
+        ["No contraband in the cell block. Don't test me.", "I don't have anything on me!"],
+        ["Back to your cell area if you aren't eating.", "Yeah, yeah, moving along."]
+      ],
+      "scientest->classD": [
+        ["Listen closely during testing and you won't get hurt.", "Just tell me what I'm supposed to do, Doc."],
+        ["Stay away from the security checkpoint.", "Wasn't planning on getting close to those guards."]
+      ]
+    },
+    Sector1: {
+      "scientest->guard": [
+        ["Is the Briefing Auditorium ready for the afternoon review?", "Security swept it ten minutes ago, Doctor."],
+        ["Did MTF finish qualifying at the Firing Range?", "Sounds like they're still running live-fire drills."],
+        ["Any word from the O5 Command checkpoint?", "Level 5 door hasn't opened all morning."],
+        ["Heading over to the Staff Cafe for coffee.", "Bring a cup back if you pass the main junction."]
+      ],
+      "guard->guard": [
+        ["Sector 1 checkpoints are all green.", "Copy. Keep an eye on the CDCZ airlock door."],
+        ["Did you hear gunfire from the East wing?", "Relax, that's just MTF at the Firing Range."],
+        ["Make sure no Class-D slips up from CDCZ.", "Watching the South corridor now."],
+        ["O5 checkpoint is locked tight.", "Good. Nobody gets through without Level 5."]
+      ],
+      "scientest->scientest": [
+        ["Did you leave your notes in the Briefing Auditorium?", "No, I locked them inside the Anomaly Research Lab."],
+        ["Let's grab something from the Staff Cafe before the briefing.", "Good idea, I need a break from the terminals."],
+        ["Are the Sector 2 transfer logs updated?", "Just finished uploading them to the lab server."]
+      ],
+      "MTF->MTF": [
+        ["Firing Range drills complete. Weapons clear.", "Copy, moving to patrol Sector 1 junctions."],
+        ["Keep the O5 Command approach secure.", "Holding perimeter at the North corridor."],
+        ["Check your corners around the T-junctions.", "Eyes up, sector looks clear."]
+      ]
+    },
+    Sector2: {
+      "scientest->guard": [
+        ["Any word from Heavy Containment?", "Nothing yet. Keep your ID visible."],
+        ["Is the elevator back online?", "Clearance Level 3 required. Stay sharp."],
+        ["I need to run diagnostics in Bio Lab.", "Make it quick, Doctor."],
+        ["Are the airlock seals holding in South Wing?", "Green across the board, Doctor."],
+        ["Do you have spare eye drops at the booth?", "Check the desk by 173's observation window."]
+      ],
+      "guard->guard": [
+        ["Sector 2 perimeter is clear.", "Copy. Keep an eye on the 173 airlock."],
+        ["Did you hear scraping near South Wing?", "Probably just the ventilation fans."],
+        ["Any movement by the Sector 3 gate?", "Negative. Level 4 lock is still engaged."],
+        ["I swear someone was crawling in the vents earlier.", "Must be rats—nobody fits in those ducts."]
+      ],
+      "scientest->scientest": [
+        ["Did you calibrate the keycard upgrader?", "Yes, Level 2 cards convert cleanly."],
+        ["Have you checked the SCP-008 sample?", "Sealed in the Bio Lab containment box."],
+        ["Dr. Gears is still logging 173 observations.", "Better him than me."],
+        ["Did you finish the SCP-207-1 metabolic report?", "Almost—just verifying the stamina spike data."]
+      ],
+      "MTF->MTF": [
+        ["Check your corners.", "Copy, sector clear."],
+        ["Nine-Tailed Fox holding Sector 2 transit.", "Command copies. Maintain perimeter."],
+        ["Confirming containment status on 173.", "Airlock sealed. No anomalies detected."],
+        ["If 096 breaches, keep SCRAMBLE visors active.", "Visors calibrated and online."]
+      ]
+    },
+    Sector3: {
+      "guard->guard": [
+        ["Heavy Containment gives me the chills.", "Stay sharp and keep your flashlight ready."],
+        ["Check every bulkhead seal on this level.", "All heavy containment doors reading locked."],
+        ["If the lights flicker down here, don't blink alone.", "Copy that—sticking close to you."]
+      ],
+      "scientest->guard": [
+        ["Are the Heavy Containment sensors stable?", "Steady so far, Doctor, just don't linger."],
+        ["I'm only here to pull heavy containment logs.", "Make it fast—this isn't a safe floor to loiter."]
+      ],
+      "MTF->MTF": [
+        ["Sweeping Heavy Containment corridors.", "Weapons hot. Watch for breach activity."],
+        ["Keep SCRAMBLE goggles ready in Sector 3.", "Visors checked and ready."],
+        ["Report any movement near containment chambers.", "Comms open, scanning sectors."]
+      ]
+    },
+    Sector4: {
+      "guard->guard": [
+        ["Sector 4 command deck is locked down.", "Only O5 and Site Director clearance allowed here."],
+        ["Keep eyes on the main command junction.", "Nothing getting past our post."]
+      ],
+      "scientest->guard": [
+        ["Do we have clearance to access the Sector 4 archives?", "Let me verify your credentials at the console."],
+        ["Site Command requested the latest breach telemetry.", "Take it straight to the briefing terminal."]
+      ],
+      "MTF->MTF": [
+        ["Alpha-1 and task force units securing Sector 4.", "Command perimeter is locked down."],
+        ["Protect high-command personnel at all costs.", "Copy, holding defensive positions."]
+      ]
+    },
+    elevator: {
+      "guard->guard": [
+        ["Long ride between sectors.", "Just keep your weapon ready when the doors open."],
+        ["Hope power stays steady while we're in the shaft.", "Backup generators are online, we're fine."]
+      ],
+      "scientest->guard": [
+        ["Which floor are we stopping at next?", "Next stop opens right onto the main transit hall."],
+        ["These facility elevators always make me nervous.", "Won't be long now, Doctor."]
+      ],
+      "MTF->MTF": [
+        ["Stack up on the doors before we arrive.", "Ready to breach and clear on arrival."],
+        ["Check ammo and visors before the doors open.", "Magazines topped off."]
+      ]
+    },
+    outside: {
+      "guard->guard": [
+        ["Fresh air never felt so good—stay alert for insurgents.", "Scanning the tree line and perimeter fence."],
+        ["Keep comms linked with surface command.", "Signal is loud and clear out here."]
+      ],
+      "scientest->guard": [
+        ["We actually made it outside! When does extraction arrive?", "Keep low behind cover until the evac chopper lands."],
+        ["I'm glad to be out of those concrete tunnels.", "Stay close—the surface isn't completely safe either."]
+      ],
+      "MTF->MTF": [
+        ["Surface perimeter secured. Watch for Chaos Insurgency.", "Scanning outer gates and helipad."],
+        ["Keep civilian and science staff behind cover.", "Copy, holding surface defensive line."]
+      ]
+    },
+    outside_earth: {
+      "scientest->guard": [
+        ["Look at that sky—our instruments are off the charts!", "Forget the readings, Doctor, stick together!"],
+        ["Where did that portal even drop us?", "Somewhere far outside Site-19. Keep moving."]
+      ],
+      "guard->guard": [
+        ["This definitely isn't the surface gate...", "Stay sharp and conserve every round you've got."],
+        ["Keep a tight perimeter—we don't know what lives out here.", "Watching our six."]
+      ],
+      "MTF->MTF": [
+        ["Extradimensional anomaly confirmed. Maintain tight formation.", "Weapons hot, scanning unknown terrain."],
+        ["Check supplies and stay within visual range.", "Copy, holding formation."]
+      ]
+    }
+  };
+
+  const UNIVERSAL_FALLBACK_DIALOGUE = {
     "scientest->guard": [
-      ["Any word from Heavy Containment?", "Nothing yet. Keep your ID visible."],
-      ["Is the elevator back online?", "Clearance Level 3 required. Stay sharp."],
-      ["I need to run diagnostics in Bio Lab.", "Make it quick, Doctor."],
-      ["Have you seen Dr. Kondraki today?", "Last I saw, he was headed toward North Wing."],
-      ["Are the airlock seals holding in South Wing?", "Green across the board, Doctor."],
-      ["Do you have spare eye drops at the booth?", "Check the desk by 173's observation window."],
-      ["Any Class-D transfers scheduled this hour?", "Not until security clears the transit hall."]
+      ["How are the security checkpoints holding up?", "All clear on my end, Doctor."],
+      ["Let me know if any containment alarms go off.", "You'll be the first to know."]
     ],
     "guard->guard": [
-      ["Sector 2 perimeter is clear.", "Copy. Keep an eye on the airlock."],
-      ["Did you hear scraping near South Wing?", "Probably just the ventilation fans."],
-      ["Shift change is in twenty.", "Longest shift of the week."],
-      ["Keep your radio on channel two.", "Roger that, loud and clear."],
-      ["Any movement by the Heavy Containment gate?", "Negative. Level 4 lock is still engaged."],
-      ["I swear someone was crawling in the vents earlier.", "Must be rats—nobody fits in those ducts."],
-      ["Make sure the breach shelter door stays latched.", "Already double-checked it on my last round."]
+      ["All quiet on this post.", "Copy that, stay alert."],
+      ["Keep comms open.", "Loud and clear."]
     ],
     "scientest->scientest": [
-      ["Did you calibrate the keycard upgrader?", "Yes, Level 2 cards convert cleanly."],
-      ["Have you checked the SCP-008 sample?", "Sealed in the Bio Lab containment box."],
-      ["Dr. Gears is still logging 173 observations.", "Better him than me."],
-      ["Did you finish the SCP-207-1 metabolic report?", "Almost—just verifying the stamina spike data."],
-      ["Remember to blink in shifts if you enter 173's cell.", "I never step past the inner blast door."],
-      ["The O5 council wants those breach simulations by tonight.", "Tell them we're running the final pass now."],
-      ["Have you misplaced a Level 3 keycard?", "Check the main lab terminal—I saw one there."]
+      ["Did you finish logging today's test results?", "Just wrapping up the final notes now."],
+      ["Stay safe out there.", "You too, Doctor."]
     ],
     "MTF->MTF": [
-      ["Check your corners.", "Copy, sector clear."],
-      ["Keep comms open for breach alerts.", "Loud and clear."],
-      ["Weapons hot, stay frosty.", "Right behind you."],
-      ["Nine-Tailed Fox holding Sector 2 transit.", "Command copies. Maintain perimeter."],
-      ["Watch the ventilation grates overhead.", "Eyes up, scanning intersections."],
-      ["Confirming containment status on 173.", "Airlock sealed. No anomalies detected."],
-      ["If 096 breaches, keep SCRAMBLE visors active.", "Visors calibrated and online."]
+      ["Sector clear.", "Copy, moving on."],
+      ["Stay frosty.", "Always."]
     ],
     "guard->classD": [
-      ["Hands where I can see them, D-Class.", "I'm not doing anything!"],
-      ["Step out of line and it's over.", "Relax, I'm just walking."],
-      ["No sudden moves near the checkpoints.", "Yeah, yeah, I hear you."],
-      ["Keep away from restricted doors.", "Just trying to mind my own business."]
+      ["Keep your hands where I can see them.", "I'm not starting any trouble."],
+      ["Keep moving, D-Class.", "Yeah, yeah, moving."]
     ],
     "scientest->classD": [
-      ["Stay clear of the lab equipment.", "Wasn't planning on touching it."],
-      ["Are you supposed to be in this corridor?", "Guard told me to keep moving."],
-      ["If you see anything anomalous, report it immediately.", "Sure thing, Doc."]
+      ["Stay clear of restricted equipment.", "Wasn't going near it."],
+      ["If you see anything strange, report it.", "Got it, Doc."]
     ]
   };
 
   // =========================================================
-  // 1. INSTANT PRE-LOADED WEB SPEECH TTS ENGINE (PROXIMITY VOICE)
+  // 2. INSTANT PRE-LOADED WEB SPEECH TTS ENGINE (PROXIMITY VOICE)
   // =========================================================
   const TTS_EARSHOT_RADIUS = 12.0;
   let cachedVoices = [];
   let ttsUnlocked = false;
-  let activeUtterance = null; // Prevent Chrome garbage-collecting utterance mid-speech!
+  let activeUtterance = null;
 
   function loadVoiceList() {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -7263,7 +7442,6 @@ window.addEventListener("keydown", function (e) {
     window.speechSynthesis.onvoiceschanged = loadVoiceList;
   }
 
-  // Must unlock inside a real user click/keydown gesture (never before!)
   function unlockTTSOnUserGesture() {
     if (ttsUnlocked || typeof window === "undefined" || !("speechSynthesis" in window)) return;
     const synth = window.speechSynthesis;
@@ -7312,7 +7490,7 @@ window.addEventListener("keydown", function (e) {
       if (synth.paused) synth.resume();
 
       const utter = new SpeechSynthesisUtterance(text);
-      activeUtterance = utter; // Keep strong reference so Chromium doesn't GC it early
+      activeUtterance = utter;
 
       const enVoices = cachedVoices.filter((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
       const pool = enVoices.length > 0 ? enVoices : cachedVoices;
@@ -7345,10 +7523,10 @@ window.addEventListener("keydown", function (e) {
 
   window.testNPCTTSVoice = function () {
     unlockTTSOnUserGesture();
-    speakProximityTTS({ role: "scientest" }, "Site 19 voice communications online.", true);
+    const secName = (SECTOR_INFO[getCurrentSectorKey()] || {}).name || getCurrentSectorKey();
+    speakProximityTTS({ role: "scientest" }, `Voice comms online in ${secName}.`, true);
   };
 
-  // Inject "Test Voice" button into Settings modal if available
   function injectVoiceTestButton() {
     const stepBtn = document.getElementById("test-step-btn");
     if (!stepBtn || !stepBtn.parentElement || document.getElementById("test-tts-btn")) return;
@@ -7362,7 +7540,7 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 2. AUDIBLE SPEECH & CONVERSATION PAUSE/UNPAUSE HELPERS
+  // 3. AUDIBLE SPEECH & CONVERSATION PAUSE/UNPAUSE HELPERS
   // =========================================================
   function renderSpeechSprite(npc, text, accentColor = "#38bdf8", duration = 4.0) {
     if (!npc || !npc.group) return;
@@ -7446,7 +7624,7 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 3. ACTIVE BREACH DETECTION & "FORGET PROTOCOL" STATE
+  // 4. ACTIVE BREACH DETECTION & "FORGET PROTOCOL" STATE
   // =========================================================
   function isFacilityInActiveBreach() {
     if (!Array.isArray(activeNPCs)) return false;
@@ -7469,10 +7647,10 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 4. ROLE-BASED WAYPOINT ROUTINES (INTERNAL THOUGHTS STAY HIDDEN)
+  // 5. SECTOR-AWARE ROLE WAYPOINT ROUTINES
   // =========================================================
   function pickRoleRoutineWaypoint(npc) {
-    const mapName = typeof current_map !== "undefined" ? current_map : "";
+    const mapName = getCurrentSectorKey();
     const sector2Spots = {
       scientest: [
         { x: -35.0, z: -34.0, pause: 6.0, thought: "Need to verify lab telemetry", bark: "Logging research telemetry..." },
@@ -7514,11 +7692,15 @@ window.addEventListener("keydown", function (e) {
         return new THREE.Vector3(chosen.x, 0, chosen.z);
       }
     }
+
+    npc.thought = `Patrolling ${mapName}`;
+    npc.routinePause = 5.0;
+    npc.routineBark = null;
     return null;
   }
 
   // =========================================================
-  // 5. GRADUATED GUARD ESCALATION & BREACH TRUCE
+  // 6. GRADUATED GUARD ESCALATION & BREACH TRUCE
   // =========================================================
   window.checkGuardAggroConditions = function (npc) {
     if (!npc || npc.isDead || (npc.role !== "guard" && !MTF_AND_ELITE_ROLES.has(npc.role))) return;
@@ -7527,8 +7709,10 @@ window.addEventListener("keydown", function (e) {
     const isNonAuthorized = ["classD", "Class-D", "civilian", "CI", "deltacommand"].includes(Player);
     if (!isNonAuthorized) return;
 
+    const secKey = getCurrentSectorKey();
+
     if (npc.role === "guard" && isGuardIgnoringProtocol(npc)) {
-      npc.thought = "Breach active—ignoring minor protocol";
+      npc.thought = `Breach active in ${secKey}—ignoring minor protocol`;
       if (npc.warningTimer > 0) {
         npc.warningTimer = 0;
         window.npcSpeak(npc, "Forget protocol—just stay alive!", "#38bdf8", 3.5, true);
@@ -7551,7 +7735,7 @@ window.addEventListener("keydown", function (e) {
         ? hotbar_items[item_held]
         : null;
     const hasContraband = typeof isContrabandItem === "function" && isContrabandItem(heldItem);
-    const outOfBounds = typeof current_map !== "undefined" && current_map !== "CDCZ" && (Player === "classD" || Player === "Class-D");
+    const outOfBounds = secKey !== "CDCZ" && (Player === "classD" || Player === "Class-D");
 
     if (!hasContraband && !outOfBounds) {
       if (npc.warningTimer > 0) {
@@ -7566,17 +7750,17 @@ window.addEventListener("keydown", function (e) {
       if (!npc.hostile) {
         if (npc.isConversing) unpauseNPCFromConversation(npc);
         npc.hostile = true;
-        npc.thought = "Engaging unauthorized target";
+        npc.thought = `Engaging unauthorized target in ${secKey}`;
         npc.objective = "terminate_classD";
         npc.repathTimer = 0;
-        window.npcSpeak(npc, "MTF! Hostile target spotted—engaging!", "#ef4444", 3.5, true);
+        window.npcSpeak(npc, `MTF! Unauthorized target in ${secKey}—engaging!`, "#ef4444", 3.5, true);
       }
       return;
     }
 
     if (!npc.hostile) {
       if (npc.isConversing) unpauseNPCFromConversation(npc);
-      npc.thought = "Issuing verbal warning";
+      npc.thought = `Issuing verbal warning in ${secKey}`;
       npc.warningTimer = (npc.warningTimer || 0) + 0.016;
       npc.group.rotation.y = Math.atan2(Player_X - npc.group.position.x, Player_Z - npc.group.position.z);
       npc.path = [];
@@ -7585,7 +7769,7 @@ window.addEventListener("keydown", function (e) {
         npc.warnedThisEncounter = true;
         const msg = hasContraband
           ? `HALT! Drop that ${typeof window.getDisplayItemName === "function" ? window.getDisplayItemName(heldItem) : heldItem} NOW!`
-          : "FREEZE! Class-D out of bounds—hands up!";
+          : `FREEZE! Class-D unauthorized in ${secKey}!`;
         window.npcSpeak(npc, msg, "#f59e0b", 3.5, true);
       }
 
@@ -7602,7 +7786,7 @@ window.addEventListener("keydown", function (e) {
   };
 
   // =========================================================
-  // 6. CONTEXT-AWARE CHAT & "FORGET PROTOCOL" PERSUASION
+  // 7. SECTOR-AWARE CHAT & "FORGET PROTOCOL" PERSUASION
   // =========================================================
   if (typeof NPC_SLM_ENGINE !== "undefined" && typeof NPC_SLM_ENGINE.generateReply === "function") {
     const prevGenerateReply = NPC_SLM_ENGINE.generateReply.bind(NPC_SLM_ENGINE);
@@ -7610,6 +7794,12 @@ window.addEventListener("keydown", function (e) {
     NPC_SLM_ENGINE.generateReply = function (npc, rawText) {
       unlockTTSOnUserGesture();
       const t = String(rawText || "").toLowerCase().trim();
+      const secKey = getCurrentSectorKey();
+      const secData = SECTOR_INFO[secKey] || {
+        name: secKey,
+        summary: `We're currently in ${secKey}.`,
+        advice: "Watch your clearance level and keep moving."
+      };
       const breachActive = isFacilityInActiveBreach();
       const heldItem =
         typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
@@ -7621,6 +7811,14 @@ window.addEventListener("keydown", function (e) {
         npc.group.rotation.y = Math.atan2(Player_X - npc.group.position.x, Player_Z - npc.group.position.z);
       }
 
+      // Location / Sector awareness query
+      if (/\b(where am i|what sector|which sector|location|where are we|what floor)\b/.test(t)) {
+        const reply = `${secData.summary} ${secData.advice}`;
+        speakProximityTTS(npc, reply, true);
+        return reply;
+      }
+
+      // "Forget protocol" truce logic
       if (/\b(forget protocol|ignore protocol|truce|work together|ceasefire|stand down)\b/.test(t)) {
         if (MTF_AND_ELITE_ROLES.has(npc.role)) {
           unpauseNPCFromConversation(npc);
@@ -7631,16 +7829,16 @@ window.addEventListener("keydown", function (e) {
           return "Negative! MTF operatives do not abandon containment protocols—surrender or be terminated!";
         }
         if (npc.role === "guard") {
-          if (breachActive || (typeof health !== "undefined" && health < 65)) {
+          if (breachActive || secKey === "outside" || secKey === "outside_earth" || (typeof health !== "undefined" && health < 65)) {
             npc.hostile = false;
             npc.warningTimer = 0;
             npc.protocolForgotten = true;
-            npc.thought = "Agreed to ceasefire with subject";
+            npc.thought = `Agreed to ceasefire in ${secKey}`;
             npc.objective = "patrol_sector";
             window.npcSpeak(npc, "Forget protocol—just survive!", "#38bdf8", 3.5, true);
-            return "You're right... forget protocol, this whole site is falling apart. Keep your head down and watch for SCPs.";
+            return `You're right... forget protocol, ${secData.name} is falling apart. Keep your head down and watch for SCPs.`;
           }
-          const deny = "Nothing's breached here yet—I'm not risking my badge unless things go south.";
+          const deny = `${secData.name} is still under control—I'm not risking my badge unless things go south.`;
           speakProximityTTS(npc, deny, true);
           return deny;
         }
@@ -7648,10 +7846,11 @@ window.addEventListener("keydown", function (e) {
           npc.hostile = false;
           npc.thought = "Cooperating to survive";
           window.npcSpeak(npc, "Agreed—just get us out alive!", "#22c55e", 3.5, true);
-          return "Forget protocol—I just want to make it to the surface alive!";
+          return "Forget protocol—I just want to make it out of here alive!";
         }
       }
 
+      // Bribe logic
       if (/\b(bribe|pizza|coffee|water|trade|here take)\b/.test(t) && npc.role === "guard") {
         const bribeItems = ["pizza", "coffee-beans", "MRE", "water"];
         const foundIdx = Array.isArray(hotbar_items)
@@ -7675,28 +7874,24 @@ window.addEventListener("keydown", function (e) {
         return noFood;
       }
 
+      // Medical & Help
       if (/\b(help|hurt|bleeding|heal|medkit)\b/.test(t)) {
         const reply =
           typeof health !== "undefined" && health < 60
-            ? "You look badly hurt—head to the Breach Shelter in South Wing or check the MTF Armory for a medkit."
-            : "You look intact to me. Stay clear of South Wing unless you have Level 3 clearance.";
+            ? `You look badly hurt—search nearby supply rooms or head toward Sector 2's Breach Shelter for a medkit.`
+            : `${secData.summary} ${secData.advice}`;
         speakProximityTTS(npc, reply, true);
         return reply;
       }
 
+      // Keycards & Doors
       if (/\b(keycard|card|upgrade|door|access)\b/.test(t)) {
-        if (npc.role === "scientest") {
-          const reply = "There's a Keycard Upgrader in the North-West Research Lab that converts Level 2 cards into Level 3.";
-          speakProximityTTS(npc, reply, true);
-          return reply;
-        }
-        if (npc.role === "guard" || MTF_AND_ELITE_ROLES.has(npc.role)) {
-          const reply = "Elevator Access requires Level 3 clearance. Heavy Containment in the West Wing requires Level 4.";
-          speakProximityTTS(npc, reply, true);
-          return reply;
-        }
+        const reply = `${secData.advice} Sector 2 also has a Keycard Upgrader in the North-West Research Lab.`;
+        speakProximityTTS(npc, reply, true);
+        return reply;
       }
 
+      // Held Item Awareness
       if (heldItem === "008stained_vial") {
         const reply = "Keep that SCP-008 sample sealed! One drop on your skin and you're dead.";
         speakProximityTTS(npc, reply, true);
@@ -7709,7 +7904,7 @@ window.addEventListener("keydown", function (e) {
       }
 
       if (breachActive && !npc.hostile) {
-        const reply = "Forget normal routines—we have an active containment breach! Watch your back!";
+        const reply = `Forget normal routines—we have an active breach in ${secData.name}! Watch your back!`;
         speakProximityTTS(npc, reply, true);
         return reply;
       }
@@ -7721,14 +7916,23 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 7. PER-FRAME LIVING AI LOOP (PAUSE/UNPAUSE CHATTER, PANIC & ROUTINES)
+  // 8. PER-FRAME LIVING AI LOOP (SECTOR CHATTER, PANIC & ROUTINES)
   // =========================================================
   let socialScanTimer = 0;
+  let lastSyncedSector = "";
 
   function updateLivingNPCEcosystem(dt) {
     injectVoiceTestButton();
     if (typeof isDead !== "undefined" && isDead) return;
     if (!Array.isArray(activeNPCs)) return;
+
+    const secKey = getCurrentSectorKey();
+    if (secKey !== lastSyncedSector) {
+      lastSyncedSector = secKey;
+      if ((secKey === "outside" || secKey === "outside_earth") && typeof window.outside === "function") {
+        window.outside(true);
+      }
+    }
 
     for (let i = 0; i < activeNPCs.length; i++) {
       const npc = activeNPCs[i];
@@ -7786,6 +7990,8 @@ window.addEventListener("keydown", function (e) {
     if (socialScanTimer < 0.65) return;
     socialScanTimer = 0;
 
+    const sectorDialoguePool = SECTOR_AMBIENT_DIALOGUE[secKey] || UNIVERSAL_FALLBACK_DIALOGUE;
+
     for (let i = 0; i < activeNPCs.length; i++) {
       const npc = activeNPCs[i];
       if (!npc || npc.isDead || npc.isSCP || npc.isZombie) continue;
@@ -7811,10 +8017,10 @@ window.addEventListener("keydown", function (e) {
 
         if (npc.role === "scientest" || npc.role === "classD" || npc.role === "civilian") {
           if (npc.isConversing) unpauseNPCFromConversation(npc);
-          npc.thought = isThreat ? `Fleeing from ${other.id}` : "Spotted a body—panicking";
+          npc.thought = isThreat ? `Fleeing from ${other.id} in ${secKey}` : `Spotted a body in ${secKey}`;
           if (npc.chatCooldown <= 0) {
             npc.chatCooldown = 10.0;
-            const shout = isThreat ? `BREACH! ${other.id} is loose!` : `Body down! Somebody get security!`;
+            const shout = isThreat ? `BREACH in ${secKey}! ${other.id} is loose!` : `Body down in ${secKey}! Get security!`;
             window.npcSpeak(npc, shout, "#ef4444", 4.0, true);
           }
 
@@ -7833,7 +8039,7 @@ window.addEventListener("keydown", function (e) {
             const gd = Math.hypot(guard.group.position.x - npc.group.position.x, guard.group.position.z - npc.group.position.z);
             if (gd <= 20.0 && typeof findAStarPath === "function") {
               if (guard.isConversing) unpauseNPCFromConversation(guard);
-              guard.thought = `Responding to ${npc.id}'s distress call`;
+              guard.thought = `Responding to ${npc.id}'s distress call in ${secKey}`;
               guard.path = findAStarPath(guard.group.position, other.group.position);
               guard.pathIndex = 0;
               if (guard.chatCooldown <= 0) {
@@ -7846,7 +8052,7 @@ window.addEventListener("keydown", function (e) {
         }
       }
 
-      // B. Ambient NPC-to-NPC Hallway Chatter (Pause -> Talk -> Unpause)
+      // B. Sector-Aware Ambient NPC-to-NPC Chatter (Pause -> Talk -> Unpause)
       if (npc.hostile || npc.isConversing || npc.chatCooldown > 0) continue;
 
       for (let j = i + 1; j < activeNPCs.length; j++) {
@@ -7859,18 +8065,24 @@ window.addEventListener("keydown", function (e) {
 
         const pairKey = `${npc.role}->${partner.role}`;
         const revKey = `${partner.role}->${npc.role}`;
-        const lines = AMBIENT_DIALOGUE[pairKey] || AMBIENT_DIALOGUE[revKey];
+        const lines =
+          sectorDialoguePool[pairKey] ||
+          sectorDialoguePool[revKey] ||
+          UNIVERSAL_FALLBACK_DIALOGUE[pairKey] ||
+          UNIVERSAL_FALLBACK_DIALOGUE[revKey];
         if (!lines) continue;
 
         const chosen = lines[Math.floor(Math.random() * lines.length)];
-        const isReversed = !AMBIENT_DIALOGUE[pairKey] && !!AMBIENT_DIALOGUE[revKey];
+        const isReversed =
+          !(sectorDialoguePool[pairKey] || UNIVERSAL_FALLBACK_DIALOGUE[pairKey]) &&
+          !!(sectorDialoguePool[revKey] || UNIVERSAL_FALLBACK_DIALOGUE[revKey]);
         const firstSpeaker = isReversed ? partner : npc;
         const secondSpeaker = isReversed ? npc : partner;
 
         npc.chatCooldown = 11.0;
         partner.chatCooldown = 11.0;
-        firstSpeaker.thought = `Talking to ${secondSpeaker.id}`;
-        secondSpeaker.thought = `Listening to ${firstSpeaker.id}`;
+        firstSpeaker.thought = `Talking to ${secondSpeaker.id} in ${secKey}`;
+        secondSpeaker.thought = `Listening to ${firstSpeaker.id} in ${secKey}`;
 
         const totalTalkDuration = 5.2;
         pauseNPCForConversation(firstSpeaker, secondSpeaker, totalTalkDuration);
