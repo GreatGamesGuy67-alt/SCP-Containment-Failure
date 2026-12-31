@@ -10194,3 +10194,440 @@ window.addEventListener("keydown", function (e) {
     };
   }
 })();
+/*=========================================================/
+/======[ CDCZ CLASS-D BASKETBALL PICKUP GAME MODULE ]======/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  let courtScannedMap = "";
+  let courtBallMesh = null;
+  let courtHoops = []; // Array of THREE.Vector3 rim positions
+  let courtCenter = null;
+
+  // Active pickup game state
+  const bballState = {
+    carrier: null,          // NPC currently holding/dribbling the ball
+    dribblePhase: 0,
+    actionTimer: 0,
+    inFlight: false,
+    flightTime: 0,
+    flightDuration: 0.9,
+    flightStart: new THREE.Vector3(),
+    flightEnd: new THREE.Vector3(),
+    flightArcHeight: 2.2,
+    isShotAtHoop: false,
+    shotMade: false,
+    passTargetNPC: null,
+    reboundCooldown: 0
+  };
+
+  // =========================================================
+  // 1. AUTO-DETECT BASKETBALL & HOOP RIMS IN CDCZ
+  // =========================================================
+  function scanCDCZCourtProps() {
+    const mapKey = typeof current_map === "string" ? current_map : "";
+    if (mapKey !== "CDCZ") {
+      courtBallMesh = null;
+      courtHoops = [];
+      courtCenter = null;
+      bballState.carrier = null;
+      bballState.inFlight = false;
+      return false;
+    }
+
+    if (courtScannedMap === "CDCZ" && courtBallMesh && courtHoops.length > 0) {
+      return true;
+    }
+
+    if (typeof mapContainer === "undefined" || !mapContainer) return false;
+    courtScannedMap = "CDCZ";
+    courtBallMesh = null;
+    courtHoops = [];
+
+    const box = new THREE.Box3();
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+
+    mapContainer.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry) return;
+      box.setFromObject(obj);
+      box.getSize(size);
+      box.getCenter(center);
+
+      // 1. Detect Basketball (orange sphere near floor, diameter ~0.24m–0.48m)
+      const isSphereLike =
+        obj.geometry.type === "SphereGeometry" ||
+        (Math.abs(size.x - size.y) < 0.08 &&
+          Math.abs(size.y - size.z) < 0.08 &&
+          size.x >= 0.22 &&
+          size.x <= 0.52 &&
+          center.y <= 1.2);
+
+      if (isSphereLike && obj.material && obj.material.color) {
+        const c = obj.material.color;
+        // Orange/brown basketball hue check
+        if (c.r > 0.45 && c.g > 0.12 && c.g < 0.55 && c.b < 0.25) {
+          courtBallMesh = obj;
+        }
+      }
+
+      // 2. Detect Hoop Rims (torus or ring elevated between 2.3m and 3.6m)
+      const isRimLike =
+        (obj.geometry.type === "TorusGeometry" ||
+          (size.y <= 0.22 && size.x >= 0.45 && size.x <= 1.15 && size.z >= 0.45 && size.z <= 1.15)) &&
+        center.y >= 2.3 &&
+        center.y <= 3.7;
+
+      if (isRimLike) {
+        // Avoid duplicate detections within 1.5m
+        const dup = courtHoops.some((h) => h.distanceTo(center) < 1.5);
+        if (!dup) {
+          courtHoops.push(center.clone());
+        }
+      }
+    });
+
+    // Compute court center from detected hoops (or fallback to ball position)
+    if (courtHoops.length >= 2) {
+      courtCenter = new THREE.Vector3()
+        .addVectors(courtHoops[0], courtHoops[1])
+        .multiplyScalar(0.5);
+      courtCenter.y = 0;
+    } else if (courtHoops.length === 1) {
+      courtCenter = courtHoops[0].clone();
+      courtCenter.y = 0;
+    } else if (courtBallMesh) {
+      courtCenter = courtBallMesh.position.clone();
+      courtCenter.y = 0;
+    }
+
+    return !!(courtBallMesh && courtHoops.length > 0);
+  }
+
+  // =========================================================
+  // 2. ELIGIBILITY & INTERRUPT CHECKS FOR CLASS-D BALLERS
+  // =========================================================
+  function isEligibleClassDBaller(npc) {
+    if (!npc || npc.isDead || npc.isSCP || npc.isZombie) return false;
+    if (npc.role !== "classD") return false;
+    if (npc.hostile || npc.isScared || npc.isHandsUp || npc.isDetained || npc.isConversing) {
+      return false;
+    }
+    return true;
+  }
+
+  function releaseBallFromCarrier() {
+    if (!bballState.carrier) return;
+    const carrier = bballState.carrier;
+    carrier.isPlayingBasketball = false;
+    bballState.carrier = null;
+
+    if (courtBallMesh && carrier.group) {
+      courtBallMesh.position.set(
+        carrier.group.position.x + Math.sin(carrier.group.rotation.y) * 0.45,
+        0.18,
+        carrier.group.position.z + Math.cos(carrier.group.rotation.y) * 0.45
+      );
+    }
+  }
+
+  function getNearestHoop(pos) {
+    let best = courtHoops[0];
+    let bestD = Infinity;
+    for (let i = 0; i < courtHoops.length; i++) {
+      const d = Math.hypot(courtHoops[i].x - pos.x, courtHoops[i].z - pos.z);
+      if (d < bestD) {
+        bestD = d;
+        best = courtHoops[i];
+      }
+    }
+    return best;
+  }
+
+  // =========================================================
+  // 3. LAUNCH ARC PASS OR SHOT AT HOOP
+  // =========================================================
+  function launchBallArc(startVec, targetVec, arcHeight, duration, isShot, shooterNPC, passTarget) {
+    bballState.inFlight = true;
+    bballState.flightTime = 0;
+    bballState.flightDuration = duration;
+    bballState.flightStart.copy(startVec);
+    bballState.flightEnd.copy(targetVec);
+    bballState.flightArcHeight = arcHeight;
+    bballState.isShotAtHoop = isShot;
+    bballState.passTargetNPC = passTarget || null;
+
+    if (isShot) {
+      const dist = Math.hypot(targetVec.x - startVec.x, targetVec.z - startVec.z);
+      // ~48% make chance up close, ~30% from deep
+      const makeChance = dist < 5.5 ? 0.48 : 0.30;
+      bballState.shotMade = Math.random() < makeChance;
+
+      if (!bballState.shotMade) {
+        // Rim brick bounce offset
+        bballState.flightEnd.x += (Math.random() - 0.5) * 0.55;
+        bballState.flightEnd.z += (Math.random() - 0.5) * 0.55;
+      }
+
+      if (shooterNPC && typeof window.npcSpeak === "function") {
+        const callouts = ["Kobe!", "For three!", "Watch this!", "Buckets!", "Corner shot!"];
+        window.npcSpeak(
+          shooterNPC,
+          callouts[Math.floor(Math.random() * callouts.length)],
+          "#f59e0b",
+          2.2,
+          true
+        );
+      }
+    }
+  }
+
+  // =========================================================
+  // 4. PER-FRAME PICKUP GAME LOOP
+  // =========================================================
+  function updateClassDBasketball(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (!scanCDCZCourtProps() || !Array.isArray(activeNPCs)) return;
+
+    if (bballState.reboundCooldown > 0) {
+      bballState.reboundCooldown = Math.max(0, bballState.reboundCooldown - dt);
+    }
+
+    // Gather eligible Class-D inmates within 18m of the court
+    const courtClassDs = [];
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!isEligibleClassDBaller(npc)) {
+        if (bballState.carrier === npc) releaseBallFromCarrier();
+        npc.isPlayingBasketball = false;
+        continue;
+      }
+      const distToCourt = Math.hypot(
+        npc.group.position.x - courtCenter.x,
+        npc.group.position.z - courtCenter.z
+      );
+      if (distToCourt <= 18.0) {
+        courtClassDs.push(npc);
+      } else if (bballState.carrier === npc) {
+        releaseBallFromCarrier();
+      }
+    }
+
+    // Pause pickup game if any Guard/MTF is actively hostile on the court
+    const securityAlertOnCourt = activeNPCs.some(
+      (n) =>
+        !n.isDead &&
+        n.hostile &&
+        ["guard", "MTF"].includes(n.role) &&
+        Math.hypot(n.group.position.x - courtCenter.x, n.group.position.z - courtCenter.z) <= 18.0
+    );
+    if (securityAlertOnCourt) {
+      releaseBallFromCarrier();
+      return;
+    }
+
+    // -------------------------------------------------------
+    // A. ANIMATE BALL IN FLIGHT (PASS OR SHOT ARC)
+    // -------------------------------------------------------
+    if (bballState.inFlight && courtBallMesh) {
+      bballState.flightTime += dt;
+      const t = Math.min(1, bballState.flightTime / bballState.flightDuration);
+
+      const curX = THREE.MathUtils.lerp(bballState.flightStart.x, bballState.flightEnd.x, t);
+      const curZ = THREE.MathUtils.lerp(bballState.flightStart.z, bballState.flightEnd.z, t);
+      const baseY = THREE.MathUtils.lerp(bballState.flightStart.y, bballState.flightEnd.y, t);
+      const arcY = baseY + Math.sin(t * Math.PI) * bballState.flightArcHeight;
+
+      courtBallMesh.position.set(curX, arcY, curZ);
+      courtBallMesh.rotation.x += dt * 9.0;
+      courtBallMesh.rotation.z += dt * 5.0;
+
+      if (t >= 1) {
+        bballState.inFlight = false;
+
+        if (bballState.isShotAtHoop) {
+          // Trigger CDCZ hoop's built-in interact/score handler if present
+          mapContainer.traverse((obj) => {
+            if (!obj.isMesh || typeof obj.userData?.onInteract !== "function") return;
+            const wp = new THREE.Vector3();
+            obj.getWorldPosition(wp);
+            if (wp.distanceTo(bballState.flightEnd) <= 2.2 && bballState.shotMade) {
+              obj.userData.onInteract();
+            }
+          });
+
+          // Announce make or miss from a nearby Class-D
+          const reactor = courtClassDs[0];
+          if (reactor && typeof window.npcSpeak === "function") {
+            if (bballState.shotMade) {
+              window.npcSpeak(reactor, "SWISH! Nothing but net!", "#22c55e", 2.8, true);
+            } else {
+              window.npcSpeak(reactor, "Off the rim! Grab the rebound!", "#94a3b8", 2.5, false);
+            }
+          }
+
+          // Drop ball back down to court floor under rim
+          courtBallMesh.position.set(
+            bballState.flightEnd.x + (Math.random() - 0.5) * 1.1,
+            0.18,
+            bballState.flightEnd.z + (Math.random() - 0.5) * 1.1
+          );
+          bballState.reboundCooldown = 1.4;
+        } else if (
+          bballState.passTargetNPC &&
+          isEligibleClassDBaller(bballState.passTargetNPC)
+        ) {
+          // Teammate catches the pass!
+          bballState.carrier = bballState.passTargetNPC;
+          bballState.carrier.isPlayingBasketball = true;
+          bballState.actionTimer = 2.2 + Math.random() * 1.8;
+        } else {
+          courtBallMesh.position.y = 0.18;
+          bballState.reboundCooldown = 1.2;
+        }
+      }
+      return;
+    }
+
+    // -------------------------------------------------------
+    // B. LOOSE BALL ON COURT -> NEAREST CLASS-D RUNS TO GRAB IT
+    // -------------------------------------------------------
+    if (!bballState.carrier && courtBallMesh && bballState.reboundCooldown <= 0) {
+      // Only chase the ball if it's near the court floor (not currently held by the player)
+      if (courtBallMesh.position.y <= 0.65 && courtClassDs.length > 0) {
+        let closestD = Infinity;
+        let chaser = null;
+        for (let i = 0; i < courtClassDs.length; i++) {
+          const d = Math.hypot(
+            courtClassDs[i].group.position.x - courtBallMesh.position.x,
+            courtClassDs[i].group.position.z - courtBallMesh.position.z
+          );
+          if (d < closestD) {
+            closestD = d;
+            chaser = courtClassDs[i];
+          }
+        }
+
+        if (chaser) {
+          chaser.isPlayingBasketball = true;
+          if (closestD <= 1.35) {
+            bballState.carrier = chaser;
+            bballState.actionTimer = 2.5 + Math.random() * 2.0;
+            if (typeof window.npcSpeak === "function" && Math.random() < 0.45) {
+              window.npcSpeak(chaser, "My ball! Check it!", "#38bdf8", 2.2, true);
+            }
+          } else if (typeof findAStarPath === "function" && (!chaser.path || chaser.path.length === 0)) {
+            chaser.path = findAStarPath(chaser.group.position, courtBallMesh.position);
+            chaser.pathIndex = 0;
+          }
+        }
+      }
+      return;
+    }
+
+    // -------------------------------------------------------
+    // C. BALL CARRIER DRIBBLING, PASSING & SHOOTING
+    // -------------------------------------------------------
+    const carrier = bballState.carrier;
+    if (!carrier || !courtBallMesh) return;
+
+    if (carrier.isSitting && typeof window.standNPCUp === "function") {
+      window.standNPCUp(carrier);
+    }
+
+    const hoop = getNearestHoop(carrier.group.position);
+    if (!hoop) return;
+
+    // Dribble bounce animation in front of carrier's right hand
+    bballState.dribblePhase += dt * 9.5;
+    const bounceY = 0.18 + Math.abs(Math.sin(bballState.dribblePhase)) * 0.78;
+    const forwardX = Math.sin(carrier.group.rotation.y);
+    const forwardZ = Math.cos(carrier.group.rotation.y);
+
+    courtBallMesh.position.set(
+      carrier.group.position.x + forwardX * 0.45 + Math.cos(carrier.group.rotation.y) * 0.22,
+      bounceY,
+      carrier.group.position.z + forwardZ * 0.45 - Math.sin(carrier.group.rotation.y) * 0.22
+    );
+
+    // Animate dribbling arm
+    if (carrier.rig && carrier.rig.rightArm) {
+      carrier.rig.rightArm.shoulder.rotation.x = -0.65 + Math.sin(bballState.dribblePhase) * 0.35;
+    }
+
+    // Jog toward shooting range (4.2m–6.5m from rim)
+    const distToHoop = Math.hypot(hoop.x - carrier.group.position.x, hoop.z - carrier.group.position.z);
+    if (distToHoop > 6.2 && typeof findAStarPath === "function" && (!carrier.path || carrier.path.length === 0)) {
+      const spotX = hoop.x + ((carrier.group.position.x - hoop.x) / distToHoop) * 4.8;
+      const spotZ = hoop.z + ((carrier.group.position.z - hoop.z) / distToHoop) * 4.8;
+      carrier.path = findAStarPath(carrier.group.position, new THREE.Vector3(spotX, 0, spotZ));
+      carrier.pathIndex = 0;
+    } else if (distToHoop <= 6.2) {
+      carrier.path = [];
+      carrier.group.rotation.y = Math.atan2(
+        hoop.x - carrier.group.position.x,
+        hoop.z - carrier.group.position.z
+      );
+    }
+
+    // Teammates on the court spread out around the key to receive passes
+    for (let i = 0; i < courtClassDs.length; i++) {
+      const mate = courtClassDs[i];
+      if (mate === carrier) continue;
+      mate.isPlayingBasketball = true;
+      if ((!mate.path || mate.path.length === 0) && Math.random() < dt * 0.6 && typeof findAStarPath === "function") {
+        const angle = (i * 1.4) + Math.random() * 0.8;
+        const rx = hoop.x + Math.cos(angle) * 4.5;
+        const rz = hoop.z + Math.sin(angle) * 4.5;
+        mate.path = findAStarPath(mate.group.position, new THREE.Vector3(rx, 0, rz));
+        mate.pathIndex = 0;
+      }
+    }
+
+    // Decide whether to Pass to a teammate or Shoot at the rim
+    bballState.actionTimer -= dt;
+    if (bballState.actionTimer <= 0 && distToHoop <= 7.0) {
+      const teammates = courtClassDs.filter((c) => c !== carrier);
+      const startPos = new THREE.Vector3(
+        carrier.group.position.x,
+        1.55,
+        carrier.group.position.z
+      );
+
+      if (teammates.length > 0 && Math.random() < 0.42) {
+        // Pass to open teammate!
+        const receiver = teammates[Math.floor(Math.random() * teammates.length)];
+        const targetPos = new THREE.Vector3(
+          receiver.group.position.x,
+          1.25,
+          receiver.group.position.z
+        );
+        carrier.group.rotation.y = Math.atan2(
+          targetPos.x - carrier.group.position.x,
+          targetPos.z - carrier.group.position.z
+        );
+        if (typeof window.npcSpeak === "function") {
+          window.npcSpeak(carrier, "Pass! Take the shot!", "#38bdf8", 2.0, true);
+        }
+        carrier.isPlayingBasketball = false;
+        bballState.carrier = null;
+        launchBallArc(startPos, targetPos, 0.9, 0.55, false, carrier, receiver);
+      } else {
+        // Shoot an arc shot at the hoop!
+        const rimTarget = new THREE.Vector3(hoop.x, hoop.y + 0.12, hoop.z);
+        carrier.group.rotation.y = Math.atan2(
+          hoop.x - carrier.group.position.x,
+          hoop.z - carrier.group.position.z
+        );
+        carrier.isPlayingBasketball = false;
+        bballState.carrier = null;
+        launchBallArc(startPos, rimTarget, 2.35, 0.92, true, carrier, null);
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateClassDBasketball);
+  }
+})();
