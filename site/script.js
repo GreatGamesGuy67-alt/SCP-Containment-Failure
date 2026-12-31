@@ -12815,3 +12815,329 @@ window.addEventListener("keydown", function (e) {
     window.registerEngineFrameHook(updateStaffCPRAndCurtainEvac);
   }
 })();
+/*=========================================================/
+/==[ NPC FLOOR ITEM SCAVENGING & GUARD CONTRABAND SEIZURE ]=/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const EYE_RANGE = 16.0;
+
+  const SECURITY_ROLES = new Set([
+    "guard",
+    "MTF",
+    "epsillion11",
+    "NU-7",
+    "aplha1",
+    "beta7",
+    "GOC"
+  ]);
+
+  const INSURGENT_ROLES = new Set([
+    "CI",
+    "deltacommand"
+  ]);
+
+  const CARD_RANK = {
+    level1card: 1,
+    level2card: 2,
+    level3card: 3,
+    level4card: 4,
+    level5card: 5,
+    level6card: 6,
+    OmniCard: 7
+  };
+
+  const STACKABLE_CONSUMABLES = new Set([
+    "302cal_ammo",
+    "50cal_ammo",
+    "medkit",
+    "bandage",
+    "water",
+    "pizza",
+    "MRE",
+    "coffee-beans",
+    "eye_drops",
+    "scp-500",
+    "scp-500-1",
+    "scp-207"
+  ]);
+
+  // =========================================================
+  // 1. INVENTORY & USEFULNESS CHECK (NO DUPLICATE / USELESS GRABS)
+  // =========================================================
+  function getFullNPCInventory(npc) {
+    const items = [];
+    if (Array.isArray(npc.loot)) items.push(...npc.loot);
+    if (npc.heldItemName && npc.heldItemName !== "fists") items.push(npc.heldItemName);
+    return items;
+  }
+
+  function countItemInNPC(npc, itemName) {
+    const inv = getFullNPCInventory(npc);
+    let count = 0;
+    for (let i = 0; i < inv.length; i++) {
+      if (inv[i] === itemName) count++;
+    }
+    return count;
+  }
+
+  function getHighestCardRank(npc) {
+    const inv = getFullNPCInventory(npc);
+    let best = 0;
+    for (let i = 0; i < inv.length; i++) {
+      const r = CARD_RANK[inv[i]] || 0;
+      if (r > best) best = r;
+    }
+    return best;
+  }
+
+  function isItemUsefulToNPC(npc, itemName) {
+    if (!itemName || itemName === "fists") return false;
+    // Never voluntarily pick up lethal SCP-008 sample vials off the floor
+    if (itemName === "008stained_vial") return false;
+
+    const inv = getFullNPCInventory(npc);
+    const alreadyHasExact = inv.includes(itemName);
+    const isSecurity = SECURITY_ROLES.has(npc.role);
+    const isContraband =
+      typeof window.isContrabandItem === "function" && window.isContrabandItem(itemName);
+
+    // 1. Guards & MTF ALWAYS confiscate loose contraband off the floor (up to 3 of the same item)
+    if (isSecurity && isContraband) {
+      return countItemInNPC(npc, itemName) < 3;
+    }
+
+    // 2. Keycards: Only useful if strictly higher clearance than what NPC already carries
+    if (CARD_RANK[itemName]) {
+      return CARD_RANK[itemName] > getHighestCardRank(npc);
+    }
+
+    // 3. Weapons & Gear: Never grab a duplicate weapon/gear they already own
+    if (
+      ["glock16", "deagle", "P90", "axe", "glass-shiv", "mop", "SCRAMBLE_goggles", "tatical-vest", "tatical-helmet", "hardhat", "vial"].includes(itemName)
+    ) {
+      if (alreadyHasExact) return false;
+
+      // Scientists & Civilians don't scavenge mops or shivs unless scared/panicking
+      if ((npc.role === "scientest" || npc.role === "civilian") && (itemName === "mop" || itemName === "glass-shiv")) {
+        return false;
+      }
+      // Armed MTF/Guards don't need mops or glass shivs
+      if (isSecurity && (itemName === "mop" || itemName === "glass-shiv" || itemName === "hardhat")) {
+        return false;
+      }
+      // Scientists don't need hardhats
+      if (npc.role === "scientest" && itemName === "hardhat") {
+        return false;
+      }
+      return true;
+    }
+
+    // 4. Ammo & Consumables: Only useful if matching weapon (for ammo) and below carry cap (max 2)
+    if (STACKABLE_CONSUMABLES.has(itemName)) {
+      if (itemName === "302cal_ammo") {
+        const uses302 = inv.includes("glock16") || inv.includes("P90") || isSecurity || INSURGENT_ROLES.has(npc.role);
+        return uses302 && countItemInNPC(npc, itemName) < 2;
+      }
+      if (itemName === "50cal_ammo") {
+        const uses50 = inv.includes("deagle") || INSURGENT_ROLES.has(npc.role);
+        return uses50 && countItemInNPC(npc, itemName) < 2;
+      }
+      return countItemInNPC(npc, itemName) < 2;
+    }
+
+    return !alreadyHasExact;
+  }
+
+  // =========================================================
+  // 2. STORE PICKED ITEM INTO NPC INVENTORY (npc.loot)
+  // =========================================================
+  function storeFloorItemInNPCInventory(npc, worldItemMesh) {
+    if (!npc || !worldItemMesh || !worldItemMesh.userData?.itemName) return false;
+    const itemName = worldItemMesh.userData.itemName;
+
+    if (!Array.isArray(npc.loot)) npc.loot = [];
+    npc.loot.push(itemName);
+
+    // Remove world mesh cleanly
+    if (typeof mapContainer !== "undefined" && worldItemMesh.parent) {
+      worldItemMesh.parent.remove(worldItemMesh);
+    }
+    if (Array.isArray(window.worldItems)) {
+      const idx = window.worldItems.indexOf(worldItemMesh);
+      if (idx !== -1) window.worldItems.splice(idx, 1);
+    }
+
+    const isSecurity = SECURITY_ROLES.has(npc.role);
+    const isContraband =
+      typeof window.isContrabandItem === "function" && window.isContrabandItem(itemName);
+    const displayName =
+      typeof window.getDisplayItemName === "function" ? window.getDisplayItemName(itemName) : itemName;
+
+    if (isSecurity && isContraband) {
+      if (typeof window.npcSpeak === "function") {
+        window.npcSpeak(npc, `Confiscated loose ${displayName} off the floor.`, "#38bdf8", 2.8, true);
+      }
+      // Keep guard's patrol weapon in hand rather than holding random confiscated cards/shivs
+      if (typeof window.switchNPCItem === "function") {
+        const patrolWep = npc.role === "guard" ? "glock16" : "P90";
+        if (getFullNPCInventory(npc).includes(patrolWep)) {
+          window.switchNPCItem(npc, patrolWep, false);
+        }
+      }
+    } else {
+      if (typeof window.npcSpeak === "function") {
+        window.npcSpeak(npc, `Picked up ${displayName}.`, "#94a3b8", 2.4, false);
+      }
+      // Equip the newly grabbed item if appropriate (and let item-switcher manage contraband safety)
+      if (typeof window.switchNPCItem === "function") {
+        window.switchNPCItem(npc, itemName, false);
+      } else if (typeof window.equipNPCItem === "function") {
+        window.equipNPCItem(npc, itemName);
+        npc.heldItemName = itemName;
+      }
+    }
+
+    return true;
+  }
+
+  // =========================================================
+  // 3. EYE-RANGE SCANNER & WALK-TO-GRAB LOOP
+  // =========================================================
+  function isItemClaimedByOtherNPC(worldItem, selfNPC) {
+    if (!Array.isArray(activeNPCs)) return false;
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const other = activeNPCs[i];
+      if (!other || other === selfNPC || other.isDead) continue;
+      if (other.scavengeTarget === worldItem) return true;
+    }
+    return false;
+  }
+
+  function findVisibleDesiredFloorItem(npc) {
+    if (!Array.isArray(window.worldItems) || window.worldItems.length === 0 || !npc.group) return null;
+
+    const isSecurity = SECURITY_ROLES.has(npc.role);
+    let bestItem = null;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i < window.worldItems.length; i++) {
+      const wi = window.worldItems[i];
+      if (!wi || !wi.visible || !wi.userData?.itemName) continue;
+      if (isItemClaimedByOtherNPC(wi, npc)) continue;
+
+      const itemName = wi.userData.itemName;
+      if (!isItemUsefulToNPC(npc, itemName)) continue;
+
+      const dx = wi.position.x - npc.group.position.x;
+      const dz = wi.position.z - npc.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > EYE_RANGE) continue;
+
+      // Must be within forward/peripheral eye cone (or very close <= 2.5m) AND unobstructed Line of Sight
+      if (dist > 2.5) {
+        const forwardX = Math.sin(npc.group.rotation.y);
+        const forwardZ = Math.cos(npc.group.rotation.y);
+        const dot = (forwardX * dx + forwardZ * dz) / (dist || 1);
+        if (dot < 0.25) continue; // ~150° field of view
+
+        if (typeof hasLineOfSight === "function" && !hasLineOfSight(npc.group.position, wi.position)) {
+          continue;
+        }
+      }
+
+      const isContraband =
+        typeof window.isContrabandItem === "function" && window.isContrabandItem(itemName);
+      // Prioritize contraband confiscation for Guards/MTF, otherwise closest useful item
+      const priorityBonus = isSecurity && isContraband ? 25 : 0;
+      const score = priorityBonus - dist;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestItem = wi;
+      }
+    }
+
+    return bestItem;
+  }
+
+  let scavengeScanTimer = 0;
+
+  function updateNPCFloorScavenging(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (!Array.isArray(activeNPCs) || !Array.isArray(window.worldItems)) return;
+
+    scavengeScanTimer += dt;
+    const doScan = scavengeScanTimer >= 0.45;
+    if (doScan) scavengeScanTimer = 0;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isDead || npc.isSCP || npc.isZombie) continue;
+
+      // Abort scavenging if NPC enters combat, panics, gets detained, or starts medic/heal task
+      if (npc.hostile || npc.isScared || npc.isHandsUp || npc.isDetained || npc.medicTask || npc.healAllyTask) {
+        npc.scavengeTarget = null;
+        continue;
+      }
+
+      // 1. Validate existing target item is still on the floor and still useful
+      if (npc.scavengeTarget) {
+        const target = npc.scavengeTarget;
+        const stillOnFloor = window.worldItems.includes(target) && target.visible;
+        if (!stillOnFloor || !isItemUsefulToNPC(npc, target.userData?.itemName)) {
+          npc.scavengeTarget = null;
+        }
+      }
+
+      // 2. Scan eye range for a useful floor item or contraband
+      if (!npc.scavengeTarget && doScan) {
+        const found = findVisibleDesiredFloorItem(npc);
+        if (found) {
+          if (npc.isSitting && typeof window.standNPCUp === "function") {
+            window.standNPCUp(npc);
+          }
+          if (npc.isConversing) {
+            npc.isConversing = false;
+            npc.conversationPartner = null;
+          }
+          npc.scavengeTarget = found;
+          npc.path = [];
+          npc.pathIndex = 0;
+
+          if (
+            SECURITY_ROLES.has(npc.role) &&
+            typeof window.isContrabandItem === "function" &&
+            window.isContrabandItem(found.userData?.itemName) &&
+            typeof window.npcSpeak === "function"
+          ) {
+            window.npcSpeak(npc, "Contraband on the deck—securing it.", "#f59e0b", 2.4, true);
+          }
+        }
+      }
+
+      // 3. Walk to the spotted item and stash it in npc.loot inventory
+      const target = npc.scavengeTarget;
+      if (!target) continue;
+
+      const dx = target.position.x - npc.group.position.x;
+      const dz = target.position.z - npc.group.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist <= 1.55) {
+        storeFloorItemInNPCInventory(npc, target);
+        npc.scavengeTarget = null;
+        npc.path = [];
+        npc.pathIndex = 0;
+      } else if ((!npc.path || npc.path.length === 0) && typeof findAStarPath === "function") {
+        npc.path = findAStarPath(npc.group.position, target.position);
+        npc.pathIndex = 0;
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateNPCFloorScavenging);
+  }
+})();
