@@ -7177,3 +7177,717 @@ window.addEventListener("keydown", function (e) {
     refreshAllItemVisualsForKidMode();
   }
 })();
+/*=========================================================/
+/====[ LIVING NPC AI, ROUTINES & PROTOCOL MODULE ]=========/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const MTF_AND_ELITE_ROLES = new Set([
+    "MTF",
+    "epsillion11",
+    "NU-7",
+    "aplha1",
+    "beta7",
+    "GOC"
+  ]);
+
+  const AMBIENT_DIALOGUE = {
+    "scientest->guard": [
+      ["Any word from Heavy Containment?", "Nothing yet. Keep your ID visible."],
+      ["Is the elevator back online?", "Clearance Level 3 required. Stay sharp."],
+      ["I need to run diagnostics in Bio Lab.", "Make it quick, Doctor."],
+      ["Have you seen Dr. Kondraki today?", "Last I saw, he was headed toward North Wing."],
+      ["Are the airlock seals holding in South Wing?", "Green across the board, Doctor."],
+      ["Do you have spare eye drops at the booth?", "Check the desk by 173's observation window."],
+      ["Any Class-D transfers scheduled this hour?", "Not until security clears the transit hall."]
+    ],
+    "guard->guard": [
+      ["Sector 2 perimeter is clear.", "Copy. Keep an eye on the airlock."],
+      ["Did you hear scraping near South Wing?", "Probably just the ventilation fans."],
+      ["Shift change is in twenty.", "Longest shift of the week."],
+      ["Keep your radio on channel two.", "Roger that, loud and clear."],
+      ["Any movement by the Heavy Containment gate?", "Negative. Level 4 lock is still engaged."],
+      ["I swear someone was crawling in the vents earlier.", "Must be rats—nobody fits in those ducts."],
+      ["Make sure the breach shelter door stays latched.", "Already double-checked it on my last round."]
+    ],
+    "scientest->scientest": [
+      ["Did you calibrate the keycard upgrader?", "Yes, Level 2 cards convert cleanly."],
+      ["Have you checked the SCP-008 sample?", "Sealed in the Bio Lab containment box."],
+      ["Dr. Gears is still logging 173 observations.", "Better him than me."],
+      ["Did you finish the SCP-207-1 metabolic report?", "Almost—just verifying the stamina spike data."],
+      ["Remember to blink in shifts if you enter 173's cell.", "I never step past the inner blast door."],
+      ["The O5 council wants those breach simulations by tonight.", "Tell them we're running the final pass now."],
+      ["Have you misplaced a Level 3 keycard?", "Check the main lab terminal—I saw one there."]
+    ],
+    "MTF->MTF": [
+      ["Check your corners.", "Copy, sector clear."],
+      ["Keep comms open for breach alerts.", "Loud and clear."],
+      ["Weapons hot, stay frosty.", "Right behind you."],
+      ["Nine-Tailed Fox holding Sector 2 transit.", "Command copies. Maintain perimeter."],
+      ["Watch the ventilation grates overhead.", "Eyes up, scanning intersections."],
+      ["Confirming containment status on 173.", "Airlock sealed. No anomalies detected."],
+      ["If 096 breaches, keep SCRAMBLE visors active.", "Visors calibrated and online."]
+    ],
+    "guard->classD": [
+      ["Hands where I can see them, D-Class.", "I'm not doing anything!"],
+      ["Step out of line and it's over.", "Relax, I'm just walking."],
+      ["No sudden moves near the checkpoints.", "Yeah, yeah, I hear you."],
+      ["Keep away from restricted doors.", "Just trying to mind my own business."]
+    ],
+    "scientest->classD": [
+      ["Stay clear of the lab equipment.", "Wasn't planning on touching it."],
+      ["Are you supposed to be in this corridor?", "Guard told me to keep moving."],
+      ["If you see anything anomalous, report it immediately.", "Sure thing, Doc."]
+    ]
+  };
+
+  // =========================================================
+  // 1. INSTANT PRE-LOADED WEB SPEECH TTS ENGINE (PROXIMITY VOICE)
+  // =========================================================
+  const TTS_EARSHOT_RADIUS = 12.0;
+  let cachedVoices = [];
+  let ttsUnlocked = false;
+  let activeUtterance = null; // Prevent Chrome garbage-collecting utterance mid-speech!
+
+  function loadVoiceList() {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const list = window.speechSynthesis.getVoices();
+    if (list && list.length > 0) {
+      cachedVoices = list;
+    }
+  }
+
+  loadVoiceList();
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    window.speechSynthesis.onvoiceschanged = loadVoiceList;
+  }
+
+  // Must unlock inside a real user click/keydown gesture (never before!)
+  function unlockTTSOnUserGesture() {
+    if (ttsUnlocked || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const synth = window.speechSynthesis;
+    loadVoiceList();
+    try {
+      synth.cancel();
+      synth.resume();
+      const warm = new SpeechSynthesisUtterance(".");
+      warm.volume = 0.01;
+      warm.rate = 2.0;
+      if (cachedVoices.length > 0) {
+        warm.voice = cachedVoices.find((v) => v.lang && v.lang.toLowerCase().startsWith("en")) || cachedVoices[0];
+      }
+      activeUtterance = warm;
+      synth.speak(warm);
+      ttsUnlocked = true;
+    } catch (e) {}
+  }
+
+  window.addEventListener("pointerdown", unlockTTSOnUserGesture);
+  window.addEventListener("keydown", unlockTTSOnUserGesture);
+
+  function speakProximityTTS(npc, text, bypassDistance = false) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (!text) return;
+
+    const sfxVol =
+      window.gameSettings && typeof window.gameSettings.sfxVolume === "number"
+        ? window.gameSettings.sfxVolume
+        : 0.75;
+    if (sfxVol <= 0.02) return;
+
+    let dist = 0;
+    if (!bypassDistance && npc && npc.group) {
+      dist =
+        typeof Player_X !== "undefined" && typeof Player_Z !== "undefined"
+          ? Math.hypot(npc.group.position.x - Player_X, npc.group.position.z - Player_Z)
+          : 999;
+      if (dist > TTS_EARSHOT_RADIUS) return;
+    }
+
+    const synth = window.speechSynthesis;
+    if (cachedVoices.length === 0) loadVoiceList();
+
+    try {
+      if (synth.paused) synth.resume();
+
+      const utter = new SpeechSynthesisUtterance(text);
+      activeUtterance = utter; // Keep strong reference so Chromium doesn't GC it early
+
+      const enVoices = cachedVoices.filter((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
+      const pool = enVoices.length > 0 ? enVoices : cachedVoices;
+      const role = npc ? npc.role : "scientest";
+
+      if (role === "scientest") {
+        utter.voice = pool[1 % pool.length] || pool[0] || null;
+        utter.pitch = 1.08;
+        utter.rate = 1.04;
+      } else if (MTF_AND_ELITE_ROLES.has(role)) {
+        utter.voice = pool[0] || null;
+        utter.pitch = 0.84;
+        utter.rate = 1.1;
+      } else if (role === "guard") {
+        utter.voice = pool[0] || null;
+        utter.pitch = 0.92;
+        utter.rate = 1.02;
+      } else {
+        utter.voice = pool[2 % pool.length] || pool[0] || null;
+        utter.pitch = 1.0;
+        utter.rate = 1.05;
+      }
+
+      const falloff = bypassDistance ? 1.0 : Math.max(0.25, 1 - dist / TTS_EARSHOT_RADIUS);
+      utter.volume = Math.min(1, Math.max(0.1, sfxVol * falloff));
+
+      synth.speak(utter);
+    } catch (e) {}
+  }
+
+  window.testNPCTTSVoice = function () {
+    unlockTTSOnUserGesture();
+    speakProximityTTS({ role: "scientest" }, "Site 19 voice communications online.", true);
+  };
+
+  // Inject "Test Voice" button into Settings modal if available
+  function injectVoiceTestButton() {
+    const stepBtn = document.getElementById("test-step-btn");
+    if (!stepBtn || !stepBtn.parentElement || document.getElementById("test-tts-btn")) return;
+    const btn = document.createElement("button");
+    btn.id = "test-tts-btn";
+    btn.textContent = "Test Voice";
+    btn.style.cssText =
+      "flex:1;background:#0f172a;color:#38bdf8;border:1px solid #38bdf8;padding:4px;border-radius:4px;font-size:11px;cursor:pointer;";
+    btn.onclick = window.testNPCTTSVoice;
+    stepBtn.parentElement.appendChild(btn);
+  }
+
+  // =========================================================
+  // 2. AUDIBLE SPEECH & CONVERSATION PAUSE/UNPAUSE HELPERS
+  // =========================================================
+  function renderSpeechSprite(npc, text, accentColor = "#38bdf8", duration = 4.0) {
+    if (!npc || !npc.group) return;
+
+    if (!npc.speechSprite) {
+      const c = document.createElement("canvas");
+      c.width = 512;
+      c.height = 128;
+      const tex = new THREE.CanvasTexture(c);
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+      const sprite = new THREE.Sprite(mat);
+      sprite.scale.set(2.4, 0.6, 1);
+      sprite.position.set(0, 2.38, 0);
+      npc.group.add(sprite);
+      npc.speechSprite = sprite;
+      npc.speechCanvas = c;
+      npc.speechTex = tex;
+    }
+
+    const c = npc.speechCanvas;
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    ctx.fillStyle = "rgba(9, 13, 22, 0.88)";
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.roundRect(12, 16, c.width - 24, c.height - 32, 22);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 23px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const clipped = text.length > 38 ? text.slice(0, 36) + "..." : text;
+    ctx.fillText(clipped, c.width / 2, c.height / 2 + 2);
+
+    npc.speechTex.needsUpdate = true;
+    npc.speechSprite.visible = true;
+    npc.speechTimer = duration;
+  }
+
+  window.npcSpeak = function (npc, spokenText, accentColor = "#38bdf8", duration = 4.0, useTTS = true) {
+    if (!npc || npc.isDead || !spokenText) return;
+    npc.lastSpokenLine = spokenText;
+    renderSpeechSprite(npc, spokenText, accentColor, duration);
+    if (useTTS) {
+      speakProximityTTS(npc, spokenText, false);
+    }
+  };
+
+  function pauseNPCForConversation(npc, partner, durationSec) {
+    if (!npc || npc.isDead) return;
+    if (!npc.isConversing && npc.targetPos) {
+      npc.savedTargetPos = npc.targetPos.clone();
+    }
+    npc.isConversing = true;
+    npc.conversationPartner = partner || null;
+    npc.conversationTimer = durationSec;
+    npc.path = [];
+    npc.pathIndex = 0;
+  }
+
+  function unpauseNPCFromConversation(npc) {
+    if (!npc) return;
+    npc.isConversing = false;
+    npc.conversationPartner = null;
+    npc.conversationTimer = 0;
+
+    if (!npc.isDead && !npc.hostile && !npc.isFollowingPlayer) {
+      if (npc.savedTargetPos && typeof findAStarPath === "function") {
+        npc.targetPos = npc.savedTargetPos;
+        npc.path = findAStarPath(npc.group.position, npc.targetPos);
+        npc.pathIndex = 0;
+      } else {
+        npc.routineCooldown = 0.25;
+      }
+    }
+    npc.savedTargetPos = null;
+  }
+
+  // =========================================================
+  // 3. ACTIVE BREACH DETECTION & "FORGET PROTOCOL" STATE
+  // =========================================================
+  function isFacilityInActiveBreach() {
+    if (!Array.isArray(activeNPCs)) return false;
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const n = activeNPCs[i];
+      if (!n || n.isDead) continue;
+      if (n.isZombie) return true;
+      if (n.isSCP) {
+        if (n.scpType === "scp096" && n.rageState === "docile") continue;
+        if (n.scpType === "scp173" && n.isContainedInCell) continue;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isGuardIgnoringProtocol(guard) {
+    if (!guard || guard.role !== "guard") return false;
+    return !!guard.protocolForgotten || isFacilityInActiveBreach();
+  }
+
+  // =========================================================
+  // 4. ROLE-BASED WAYPOINT ROUTINES (INTERNAL THOUGHTS STAY HIDDEN)
+  // =========================================================
+  function pickRoleRoutineWaypoint(npc) {
+    const mapName = typeof current_map !== "undefined" ? current_map : "";
+    const sector2Spots = {
+      scientest: [
+        { x: -35.0, z: -34.0, pause: 6.0, thought: "Need to verify lab telemetry", bark: "Logging research telemetry..." },
+        { x: -26.8, z: -39.5, pause: 5.0, thought: "Checking keycard upgrader", bark: null },
+        { x: 34.0, z: -18.5, pause: 6.5, thought: "Inspecting bio-containment vials", bark: "Inspecting bio-containment samples." },
+        { x: 28.5, z: 40.0, pause: 8.0, thought: "Monitoring 173 behind glass", bark: null },
+        { x: 0.0, z: -14.0, pause: 4.0, thought: "Walking to next research station", bark: null }
+      ],
+      guard: [
+        { x: -18.0, z: -18.0, pause: 5.0, thought: "Holding Sector 1 checkpoint", bark: null },
+        { x: 18.0, z: -18.0, pause: 5.0, thought: "Watching elevator access", bark: "Elevator access secure." },
+        { x: 0.0, z: 0.0, pause: 4.5, thought: "Scanning central intersection", bark: null },
+        { x: 18.0, z: 34.0, pause: 6.0, thought: "Patrolling containment wing", bark: "Containment wing perimeter check." },
+        { x: -18.0, z: 0.0, pause: 5.0, thought: "Checking heavy containment gate", bark: null }
+      ],
+      MTF: [
+        { x: 34.0, z: -34.0, pause: 4.0, thought: "Staging at MTF armory", bark: null },
+        { x: 0.0, z: -18.0, pause: 3.5, thought: "Sweeping north transit", bark: "North transit clear." },
+        { x: 0.0, z: 24.0, pause: 4.0, thought: "Covering south containment", bark: null },
+        { x: -20.0, z: 0.0, pause: 4.0, thought: "Securing Sector 3 approach", bark: null }
+      ]
+    };
+
+    if (mapName === "Sector2" && sector2Spots[npc.role]) {
+      const pool = sector2Spots[npc.role];
+      const sorted = pool
+        .slice()
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - npc.homePos.x, a.z - npc.homePos.z) -
+            Math.hypot(b.x - npc.homePos.x, b.z - npc.homePos.z)
+        );
+      const candidates = sorted.slice(0, Math.min(3, sorted.length));
+      const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+      if (chosen && typeof isGridPointBlocked === "function" && !isGridPointBlocked(chosen.x, chosen.z, 0.55)) {
+        npc.thought = chosen.thought;
+        npc.routinePause = chosen.pause;
+        npc.routineBark = chosen.bark;
+        return new THREE.Vector3(chosen.x, 0, chosen.z);
+      }
+    }
+    return null;
+  }
+
+  // =========================================================
+  // 5. GRADUATED GUARD ESCALATION & BREACH TRUCE
+  // =========================================================
+  window.checkGuardAggroConditions = function (npc) {
+    if (!npc || npc.isDead || (npc.role !== "guard" && !MTF_AND_ELITE_ROLES.has(npc.role))) return;
+    if (npc.stealthPacified || npc.isZombie || npc.isSCP) return;
+
+    const isNonAuthorized = ["classD", "Class-D", "civilian", "CI", "deltacommand"].includes(Player);
+    if (!isNonAuthorized) return;
+
+    if (npc.role === "guard" && isGuardIgnoringProtocol(npc)) {
+      npc.thought = "Breach active—ignoring minor protocol";
+      if (npc.warningTimer > 0) {
+        npc.warningTimer = 0;
+        window.npcSpeak(npc, "Forget protocol—just stay alive!", "#38bdf8", 3.5, true);
+      }
+      return;
+    }
+
+    const dist = Math.hypot(Player_X - npc.group.position.x, Player_Z - npc.group.position.z);
+    if (dist > 18.0) {
+      npc.warningTimer = Math.max(0, (npc.warningTimer || 0) - 0.05);
+      return;
+    }
+
+    if (typeof hasLineOfSight === "function" && !hasLineOfSight(npc.group.position, { x: Player_X, z: Player_Z })) {
+      return;
+    }
+
+    const heldItem =
+      typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+        ? hotbar_items[item_held]
+        : null;
+    const hasContraband = typeof isContrabandItem === "function" && isContrabandItem(heldItem);
+    const outOfBounds = typeof current_map !== "undefined" && current_map !== "CDCZ" && (Player === "classD" || Player === "Class-D");
+
+    if (!hasContraband && !outOfBounds) {
+      if (npc.warningTimer > 0) {
+        npc.warningTimer = 0;
+        npc.thought = "Subject complied";
+        window.npcSpeak(npc, "Smart choice. Keep moving.", "#22c55e", 3.0, true);
+      }
+      return;
+    }
+
+    if (MTF_AND_ELITE_ROLES.has(npc.role)) {
+      if (!npc.hostile) {
+        if (npc.isConversing) unpauseNPCFromConversation(npc);
+        npc.hostile = true;
+        npc.thought = "Engaging unauthorized target";
+        npc.objective = "terminate_classD";
+        npc.repathTimer = 0;
+        window.npcSpeak(npc, "MTF! Hostile target spotted—engaging!", "#ef4444", 3.5, true);
+      }
+      return;
+    }
+
+    if (!npc.hostile) {
+      if (npc.isConversing) unpauseNPCFromConversation(npc);
+      npc.thought = "Issuing verbal warning";
+      npc.warningTimer = (npc.warningTimer || 0) + 0.016;
+      npc.group.rotation.y = Math.atan2(Player_X - npc.group.position.x, Player_Z - npc.group.position.z);
+      npc.path = [];
+
+      if (!npc.warnedThisEncounter) {
+        npc.warnedThisEncounter = true;
+        const msg = hasContraband
+          ? `HALT! Drop that ${typeof window.getDisplayItemName === "function" ? window.getDisplayItemName(heldItem) : heldItem} NOW!`
+          : "FREEZE! Class-D out of bounds—hands up!";
+        window.npcSpeak(npc, msg, "#f59e0b", 3.5, true);
+      }
+
+      if (npc.warningTimer >= 3.5) {
+        npc.hostile = true;
+        npc.warnedThisEncounter = false;
+        npc.warningTimer = 0;
+        npc.thought = "Target refused to comply—terminating";
+        npc.objective = "terminate_classD";
+        npc.repathTimer = 0;
+        window.npcSpeak(npc, "Non-compliance! Opening fire!", "#ef4444", 3.0, true);
+      }
+    }
+  };
+
+  // =========================================================
+  // 6. CONTEXT-AWARE CHAT & "FORGET PROTOCOL" PERSUASION
+  // =========================================================
+  if (typeof NPC_SLM_ENGINE !== "undefined" && typeof NPC_SLM_ENGINE.generateReply === "function") {
+    const prevGenerateReply = NPC_SLM_ENGINE.generateReply.bind(NPC_SLM_ENGINE);
+
+    NPC_SLM_ENGINE.generateReply = function (npc, rawText) {
+      unlockTTSOnUserGesture();
+      const t = String(rawText || "").toLowerCase().trim();
+      const breachActive = isFacilityInActiveBreach();
+      const heldItem =
+        typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+          ? hotbar_items[item_held]
+          : null;
+
+      if (npc && !npc.isDead && !npc.hostile) {
+        pauseNPCForConversation(npc, null, 5.0);
+        npc.group.rotation.y = Math.atan2(Player_X - npc.group.position.x, Player_Z - npc.group.position.z);
+      }
+
+      if (/\b(forget protocol|ignore protocol|truce|work together|ceasefire|stand down)\b/.test(t)) {
+        if (MTF_AND_ELITE_ROLES.has(npc.role)) {
+          unpauseNPCFromConversation(npc);
+          npc.hostile = true;
+          npc.thought = "Refusing truce—MTF protocol absolute";
+          npc.objective = "terminate_classD";
+          window.npcSpeak(npc, "Negative! MTF protocols are absolute!", "#ef4444", 3.5, true);
+          return "Negative! MTF operatives do not abandon containment protocols—surrender or be terminated!";
+        }
+        if (npc.role === "guard") {
+          if (breachActive || (typeof health !== "undefined" && health < 65)) {
+            npc.hostile = false;
+            npc.warningTimer = 0;
+            npc.protocolForgotten = true;
+            npc.thought = "Agreed to ceasefire with subject";
+            npc.objective = "patrol_sector";
+            window.npcSpeak(npc, "Forget protocol—just survive!", "#38bdf8", 3.5, true);
+            return "You're right... forget protocol, this whole site is falling apart. Keep your head down and watch for SCPs.";
+          }
+          const deny = "Nothing's breached here yet—I'm not risking my badge unless things go south.";
+          speakProximityTTS(npc, deny, true);
+          return deny;
+        }
+        if (npc.role === "scientest") {
+          npc.hostile = false;
+          npc.thought = "Cooperating to survive";
+          window.npcSpeak(npc, "Agreed—just get us out alive!", "#22c55e", 3.5, true);
+          return "Forget protocol—I just want to make it to the surface alive!";
+        }
+      }
+
+      if (/\b(bribe|pizza|coffee|water|trade|here take)\b/.test(t) && npc.role === "guard") {
+        const bribeItems = ["pizza", "coffee-beans", "MRE", "water"];
+        const foundIdx = Array.isArray(hotbar_items)
+          ? hotbar_items.findIndex((it) => bribeItems.includes(it))
+          : -1;
+        if (foundIdx !== -1) {
+          const gift = hotbar_items[foundIdx];
+          hotbar_items[foundIdx] = foundIdx === 0 && Player === "classD" ? "fists" : null;
+          if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+          if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+
+          npc.hostile = false;
+          npc.warningTimer = 0;
+          npc.protocolForgotten = true;
+          npc.thought = `Accepted ${gift} bribe`;
+          window.npcSpeak(npc, `Thanks for the ${gift}... I saw nothing.`, "#22c55e", 4.0, true);
+          return `Alright, hand over the ${gift}. I'll look the other way—just don't pull a weapon in front of MTF.`;
+        }
+        const noFood = "You don't have any food or coffee on you to trade.";
+        speakProximityTTS(npc, noFood, true);
+        return noFood;
+      }
+
+      if (/\b(help|hurt|bleeding|heal|medkit)\b/.test(t)) {
+        const reply =
+          typeof health !== "undefined" && health < 60
+            ? "You look badly hurt—head to the Breach Shelter in South Wing or check the MTF Armory for a medkit."
+            : "You look intact to me. Stay clear of South Wing unless you have Level 3 clearance.";
+        speakProximityTTS(npc, reply, true);
+        return reply;
+      }
+
+      if (/\b(keycard|card|upgrade|door|access)\b/.test(t)) {
+        if (npc.role === "scientest") {
+          const reply = "There's a Keycard Upgrader in the North-West Research Lab that converts Level 2 cards into Level 3.";
+          speakProximityTTS(npc, reply, true);
+          return reply;
+        }
+        if (npc.role === "guard" || MTF_AND_ELITE_ROLES.has(npc.role)) {
+          const reply = "Elevator Access requires Level 3 clearance. Heavy Containment in the West Wing requires Level 4.";
+          speakProximityTTS(npc, reply, true);
+          return reply;
+        }
+      }
+
+      if (heldItem === "008stained_vial") {
+        const reply = "Keep that SCP-008 sample sealed! One drop on your skin and you're dead.";
+        speakProximityTTS(npc, reply, true);
+        return reply;
+      }
+      if (heldItem === "scp-500" || heldItem === "scp-500-1") {
+        const reply = "Is that SCP-500? Hang onto it—it's the only known cure for SCP-008.";
+        speakProximityTTS(npc, reply, true);
+        return reply;
+      }
+
+      if (breachActive && !npc.hostile) {
+        const reply = "Forget normal routines—we have an active containment breach! Watch your back!";
+        speakProximityTTS(npc, reply, true);
+        return reply;
+      }
+
+      const fallback = prevGenerateReply(npc, rawText);
+      speakProximityTTS(npc, fallback, true);
+      return fallback;
+    };
+  }
+
+  // =========================================================
+  // 7. PER-FRAME LIVING AI LOOP (PAUSE/UNPAUSE CHATTER, PANIC & ROUTINES)
+  // =========================================================
+  let socialScanTimer = 0;
+
+  function updateLivingNPCEcosystem(dt) {
+    injectVoiceTestButton();
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (!Array.isArray(activeNPCs)) return;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc) continue;
+
+      if (npc.speechSprite && npc.speechSprite.visible) {
+        npc.speechTimer -= dt;
+        if (npc.speechTimer <= 0) {
+          npc.speechSprite.visible = false;
+        }
+      }
+
+      if (npc.isDead || npc.isSCP || npc.isZombie) continue;
+
+      if (npc.isConversing) {
+        if (npc.hostile || (npc.conversationPartner && (npc.conversationPartner.isDead || npc.conversationPartner.hostile))) {
+          unpauseNPCFromConversation(npc);
+        } else {
+          npc.path = [];
+          npc.pathIndex = 0;
+          if (npc.conversationPartner && npc.conversationPartner.group) {
+            npc.group.rotation.y = Math.atan2(
+              npc.conversationPartner.group.position.x - npc.group.position.x,
+              npc.conversationPartner.group.position.z - npc.group.position.z
+            );
+          }
+          npc.conversationTimer -= dt;
+          if (npc.conversationTimer <= 0) {
+            unpauseNPCFromConversation(npc);
+          }
+          continue;
+        }
+      }
+
+      if (!npc.hostile && !npc.isFollowingPlayer && (!npc.path || npc.path.length === 0)) {
+        npc.routineCooldown = Math.max(0, (npc.routineCooldown || 0) - dt);
+        if (npc.routineCooldown <= 0) {
+          const wp = pickRoleRoutineWaypoint(npc);
+          if (wp && typeof findAStarPath === "function") {
+            npc.targetPos = wp;
+            npc.path = findAStarPath(npc.group.position, wp);
+            npc.pathIndex = 0;
+            npc.routineCooldown = npc.routinePause || 6.0;
+            if (npc.routineBark && Math.random() < 0.35) {
+              window.npcSpeak(npc, npc.routineBark, "#94a3b8", 3.2, true);
+            }
+          } else {
+            npc.routineCooldown = 4.0;
+          }
+        }
+      }
+    }
+
+    socialScanTimer += dt;
+    if (socialScanTimer < 0.65) return;
+    socialScanTimer = 0;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isDead || npc.isSCP || npc.isZombie) continue;
+
+      npc.chatCooldown = Math.max(0, (npc.chatCooldown || 0) - 0.65);
+
+      // A. Threat Panic & Guard Alert
+      for (let j = 0; j < activeNPCs.length; j++) {
+        if (i === j) continue;
+        const other = activeNPCs[j];
+        if (!other || !other.group) continue;
+
+        const isThreat =
+          other.isZombie ||
+          (other.isSCP && !other.isDead && !(other.scpType === "scp096" && other.rageState === "docile") && !other.isContainedInCell);
+        const isCorpse = other.isDead;
+
+        if (!isThreat && !isCorpse) continue;
+
+        const d = Math.hypot(other.group.position.x - npc.group.position.x, other.group.position.z - npc.group.position.z);
+        if (d > 14.0) continue;
+        if (typeof hasLineOfSight === "function" && !hasLineOfSight(npc.group.position, other.group.position)) continue;
+
+        if (npc.role === "scientest" || npc.role === "classD" || npc.role === "civilian") {
+          if (npc.isConversing) unpauseNPCFromConversation(npc);
+          npc.thought = isThreat ? `Fleeing from ${other.id}` : "Spotted a body—panicking";
+          if (npc.chatCooldown <= 0) {
+            npc.chatCooldown = 10.0;
+            const shout = isThreat ? `BREACH! ${other.id} is loose!` : `Body down! Somebody get security!`;
+            window.npcSpeak(npc, shout, "#ef4444", 4.0, true);
+          }
+
+          if (typeof findAStarPath === "function") {
+            const awayX = npc.group.position.x + (npc.group.position.x - other.group.position.x) * 1.4;
+            const awayZ = npc.group.position.z + (npc.group.position.z - other.group.position.z) * 1.4;
+            npc.targetPos = new THREE.Vector3(awayX, 0, awayZ);
+            npc.path = findAStarPath(npc.group.position, npc.targetPos);
+            npc.pathIndex = 0;
+          }
+
+          for (let g = 0; g < activeNPCs.length; g++) {
+            const guard = activeNPCs[g];
+            if (!guard || guard.isDead || guard.isZombie) continue;
+            if (guard.role !== "guard" && !MTF_AND_ELITE_ROLES.has(guard.role)) continue;
+            const gd = Math.hypot(guard.group.position.x - npc.group.position.x, guard.group.position.z - npc.group.position.z);
+            if (gd <= 20.0 && typeof findAStarPath === "function") {
+              if (guard.isConversing) unpauseNPCFromConversation(guard);
+              guard.thought = `Responding to ${npc.id}'s distress call`;
+              guard.path = findAStarPath(guard.group.position, other.group.position);
+              guard.pathIndex = 0;
+              if (guard.chatCooldown <= 0) {
+                guard.chatCooldown = 8.0;
+                window.npcSpeak(guard, "Copy! Moving to investigate!", "#38bdf8", 3.2, true);
+              }
+            }
+          }
+          break;
+        }
+      }
+
+      // B. Ambient NPC-to-NPC Hallway Chatter (Pause -> Talk -> Unpause)
+      if (npc.hostile || npc.isConversing || npc.chatCooldown > 0) continue;
+
+      for (let j = i + 1; j < activeNPCs.length; j++) {
+        const partner = activeNPCs[j];
+        if (!partner || partner.isDead || partner.isSCP || partner.isZombie || partner.hostile) continue;
+        if (partner.isConversing || partner.chatCooldown > 0) continue;
+
+        const d = Math.hypot(partner.group.position.x - npc.group.position.x, partner.group.position.z - npc.group.position.z);
+        if (d > 4.2) continue;
+
+        const pairKey = `${npc.role}->${partner.role}`;
+        const revKey = `${partner.role}->${npc.role}`;
+        const lines = AMBIENT_DIALOGUE[pairKey] || AMBIENT_DIALOGUE[revKey];
+        if (!lines) continue;
+
+        const chosen = lines[Math.floor(Math.random() * lines.length)];
+        const isReversed = !AMBIENT_DIALOGUE[pairKey] && !!AMBIENT_DIALOGUE[revKey];
+        const firstSpeaker = isReversed ? partner : npc;
+        const secondSpeaker = isReversed ? npc : partner;
+
+        npc.chatCooldown = 11.0;
+        partner.chatCooldown = 11.0;
+        firstSpeaker.thought = `Talking to ${secondSpeaker.id}`;
+        secondSpeaker.thought = `Listening to ${firstSpeaker.id}`;
+
+        const totalTalkDuration = 5.2;
+        pauseNPCForConversation(firstSpeaker, secondSpeaker, totalTalkDuration);
+        pauseNPCForConversation(secondSpeaker, firstSpeaker, totalTalkDuration);
+
+        window.npcSpeak(firstSpeaker, chosen[0], "#38bdf8", 2.6, true);
+        setTimeout(() => {
+          if (!secondSpeaker.isDead && !secondSpeaker.hostile && secondSpeaker.isConversing) {
+            window.npcSpeak(secondSpeaker, chosen[1], "#22c55e", 2.8, true);
+          }
+        }, 2200);
+        break;
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateLivingNPCEcosystem);
+  }
+})();
