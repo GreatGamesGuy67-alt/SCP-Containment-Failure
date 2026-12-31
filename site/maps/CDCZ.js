@@ -1251,7 +1251,17 @@
 })();
     // Fill the entire CDCZ Cafeteria serving counter & all 6 dining tables with meals
     if (typeof window.summonItem === "function") {
-      // Serving counter line (X = -9.6 to -0.6 at Z = 16.35, Y = 1.18)
+      const spawnCafeteriaMeal = (item, x, y, z) => {
+        const mesh = window.summonItem(item, x, y, z);
+        // Hide from NPC auto-scavenging so NPCs don't empty the mess hall in 3 seconds,
+        // while keeping [E] pickup working normally for the player!
+        if (mesh && Array.isArray(window.worldItems)) {
+          mesh.userData.isCafeteriaMeal = true;
+        }
+        return mesh;
+      };
+
+      // Serving counter line (X = -9.5 to -1.1 at Z = 16.35, Y = 1.18)
       const counterSlots = [
         [-9.5, "MRE"],
         [-8.3, "water"],
@@ -1263,14 +1273,14 @@
         [-1.1, "coffee-beans"]
       ];
       counterSlots.forEach(([cx, item]) => {
-        window.summonItem(item, cx, 1.18, 16.35);
+        spawnCafeteriaMeal(item, cx, 1.18, 16.35);
       });
 
-      // Full meal setup on all 6 dining tables (Y = 0.84, aligned with the 4 tray spots per table)
+      // Full meal setup on all 6 dining tables (Y = 0.86, sitting cleanly above the trays)
       tableCoords.forEach(([tx, tz], tIdx) => {
-        window.summonItem("MRE", tx - 0.72, 0.84, tz - 0.28);
-        window.summonItem("water", tx + 0.72, 0.84, tz - 0.28);
-        window.summonItem("MRE", tx + 0.72, 0.84, tz + 0.28);
-        window.summonItem(tIdx % 2 === 0 ? "water" : "coffee-beans", tx - 0.72, 0.84, tz + 0.28);
+        spawnCafeteriaMeal("MRE", tx - 0.72, 0.86, tz - 0.28);
+        spawnCafeteriaMeal("water", tx + 0.72, 0.86, tz - 0.28);
+        spawnCafeteriaMeal("MRE", tx + 0.72, 0.86, tz + 0.28);
+        spawnCafeteriaMeal(tIdx % 2 === 0 ? "water" : "coffee-beans", tx - 0.72, 0.86, tz + 0.28);
       });
     }
