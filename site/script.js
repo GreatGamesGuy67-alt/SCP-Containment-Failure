@@ -12570,10 +12570,45 @@ if (wi.userData?.isCafeteriaMeal) continue;
   }
 
   // =========================================================
-  // 2. HOOK DETAINMENT, ATTACKS & HEALING INTO GRUDGE MEMORY
+  // 2. HOOK RESPAWN, DETAINMENT & COMBAT INTO GRUDGE MEMORY
   // =========================================================
 
-  // A. Detainment grudge: if an officer detains a Class-D NPC (or the Player), they hold a grudge!
+  // A. Respawn safeguard:
+  // - De-escalate player grudges to <= 45 ("angry" attitude, never instant spawn-attack)
+  // - Return Class-D players to CDCZ Cell D-01 instead of respawning inside restricted sectors
+  if (typeof window.respawnPlayer === "function") {
+    const prevRespawn = window.respawnPlayer;
+    window.respawnPlayer = function () {
+      Object.keys(grudgeMemory).forEach((npcKey) => {
+        const rec = grudgeMemory[npcKey];
+        if (rec && rec.player && rec.player.level > 45) {
+          rec.player.level = 45;
+        }
+      });
+      saveGrudges();
+
+      if (typeof Player !== "undefined" && (Player === "classD" || Player === "Class-D")) {
+        if (typeof current_map !== "undefined") current_map = "CDCZ";
+        if (typeof Player_X !== "undefined") Player_X = -9.8;
+        if (typeof Player_Y !== "undefined") Player_Y = 0.05;
+        if (typeof Player_Z !== "undefined") Player_Z = 2.0;
+        if (typeof Player_Yaw !== "undefined") Player_Yaw = 0;
+      }
+
+      const res = prevRespawn.apply(this, arguments);
+
+      // Keep active slot on fists ("0") on spawn so any Rift contraband isn't held out in front of guards
+      if (typeof item_held !== "undefined") {
+        item_held = 0;
+        if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+        if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      }
+
+      return res;
+    };
+  }
+
+  // B. Detainment grudge: if an officer detains a Class-D NPC (or the Player), they hold a grudge!
   if (typeof window.detainNPC === "function") {
     const origDetainNPC = window.detainNPC;
     window.detainNPC = function (suspect, officer) {
@@ -12608,7 +12643,7 @@ if (wi.userData?.isCafeteriaMeal) continue;
     window.SwitchMap = window.SwitchSector;
   }
 
-  // B. Combat damage grudge & mood shift
+  // C. Combat damage grudge & mood shift
   if (typeof window.damageNPC === "function") {
     const origDamageNPC = window.damageNPC;
     window.damageNPC = function (victim, amount, attacker = "player", options = {}) {
