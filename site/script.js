@@ -12472,7 +12472,7 @@ if (wi.userData?.isCafeteriaMeal) continue;
   "use strict";
 
   // Mood states: "calm" | "happy" | "annoyed" | "angry" | "scared" | "grateful"
-  window.setNPCMood = function (npc, mood, durationSec = 16.0) {
+  window.setNPCMood = function (npc, mood, durationSec = 20.0) {
     if (!npc || npc.isDead || npc.isSCP || npc.isZombie) return;
     npc.mood = mood;
     npc.moodTimer = durationSec;
@@ -12487,7 +12487,87 @@ if (wi.userData?.isCafeteriaMeal) continue;
   }
 
   // =========================================================
-  // 1. MOOD REACTIONS IN [T] CHAT (NO PERSISTENT GRUDGES)
+  // 1. DETECT HEALING, SCP-999 TICKLES & GIFTED ITEMS -> GRATEFUL
+  // =========================================================
+
+  // A. When the player uses a medkit, bandage, scp-500, or food/drink while facing a nearby NPC
+  if (typeof window.useItemAction === "function") {
+    const origUseItem = window.useItemAction;
+    window.useItemAction = function (itemName, slotIndex = -1, fromBackpack = false) {
+      const aidItems = new Set(["medkit", "bandage", "scp-500", "scp-500-1", "water", "pizza", "MRE", "coffee-beans"]);
+
+      if (!fromBackpack && aidItems.has(itemName) && Array.isArray(activeNPCs) && typeof Player_X !== "undefined") {
+        const forward = new THREE.Vector3(-Math.sin(Player_Yaw), 0, -Math.cos(Player_Yaw)).normalize();
+        let targetNPC = null;
+        let bestDist = 2.8;
+
+        for (let i = 0; i < activeNPCs.length; i++) {
+          const npc = activeNPCs[i];
+          if (!npc || npc.isDead || npc.isSCP || npc.isZombie) continue;
+          const dx = npc.group.position.x - Player_X;
+          const dz = npc.group.position.z - Player_Z;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= bestDist) {
+            const dir = new THREE.Vector3(dx, 0, dz).normalize();
+            if (forward.dot(dir) > 0.45) {
+              bestDist = dist;
+              targetNPC = npc;
+            }
+          }
+        }
+
+        // If player is facing an injured/hungry NPC, apply the item to them instead of self!
+        if (targetNPC) {
+          const isMedical = ["medkit", "bandage", "scp-500", "scp-500-1"].includes(itemName);
+          const needsMedical = (targetNPC.health || 100) < (targetNPC.maxHealth || 100) || !!targetNPC.infected008;
+
+          if (!isMedical || needsMedical) {
+            if (slotIndex >= 0 && Array.isArray(hotbar_items)) {
+              hotbar_items[slotIndex] = slotIndex === 0 && Player === "classD" ? "fists" : null;
+              if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+              if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+            }
+
+            if (itemName === "medkit") {
+              targetNPC.health = Math.min(targetNPC.maxHealth || 100, (targetNPC.health || 0) + 65);
+            } else if (itemName === "bandage") {
+              targetNPC.health = Math.min(targetNPC.maxHealth || 100, (targetNPC.health || 0) + 30);
+            } else if (itemName === "scp-500" || itemName === "scp-500-1") {
+              targetNPC.health = targetNPC.maxHealth || 100;
+              targetNPC.infected008 = false;
+              targetNPC.infectionTimer = 0;
+            } else {
+              targetNPC.health = Math.min(targetNPC.maxHealth || 100, (targetNPC.health || 0) + 15);
+              if (typeof targetNPC.stamina === "number") targetNPC.stamina = 100;
+            }
+
+            targetNPC.hostile = false;
+            window.setNPCMood(targetNPC, "grateful", 30.0);
+
+            const thankLine = isMedical
+              ? "You patched me up! I owe you one!"
+              : `Thanks for the ${itemName}! Really appreciate it!`;
+
+            if (typeof window.npcSpeak === "function") {
+              window.npcSpeak(targetNPC, thankLine, "#22c55e", 3.4, true);
+            }
+            if (typeof window.showStatusToast === "function") {
+              window.showStatusToast(`Used ${itemName} on ${targetNPC.id} (Grateful!)`, "#22c55e");
+            }
+            return true;
+          }
+        }
+      }
+
+      return origUseItem.apply(this, arguments);
+    };
+  }
+
+  // B. Detect any other source of healing (e.g. NPC medic patch-up or SCP-999 tickle-heal)
+  const trackedHealth = new WeakMap();
+
+  // =========================================================
+  // 2. MOOD REACTIONS IN [T] CHAT (NO PERSISTENT GRUDGES)
   // =========================================================
   const INSULT_REGEX =
     /\b(stupid|idiot|dumb|trash|loser|ugly|shut up|useless|coward|clown|moron|pathetic|hate you|suck|bozo|nerd|pig)\b/i;
@@ -12528,7 +12608,25 @@ if (wi.userData?.isCafeteriaMeal) continue;
       }
 
       if (KIND_REGEX.test(text) && npc.mood !== "angry") {
-        window.setNPCMood(npc, "grateful", 18.0);
+        window.setNPCMood(npc, "grateful", 20.0);
+      }
+
+      // Grateful NPCs are extra helpful and willing to follow you!
+      if (npc.mood === "grateful") {
+        if (/\b(follow me|come with me|help)\b/i.test(text)) {
+          npc.hostile = false;
+          npc.isFollowingPlayer = true;
+          npc.timedFollowTimer = 0;
+          npc.repathTimer = 0;
+          const line = "After you helped me out? Count me in—lead the way!";
+          if (typeof window.npcSpeak === "function") window.npcSpeak(npc, line, "#22c55e", 3.2, true);
+          return line;
+        }
+        if (/\b(hi|hello|hey|how are you|status)\b/i.test(text)) {
+          const line = "Feeling much better thanks to the help! Let me know if you need backup.";
+          if (typeof window.npcSpeak === "function") window.npcSpeak(npc, line, "#22c55e", 3.0, true);
+          return line;
+        }
       }
 
       if (npc.mood === "angry" && /\b(follow me|come with me)\b/i.test(text)) {
@@ -12542,7 +12640,7 @@ if (wi.userData?.isCafeteriaMeal) continue;
   }
 
   // =========================================================
-  // 2. PER-FRAME MOOD UPDATES & BODY LANGUAGE POSTURE
+  // 3. PER-FRAME MOOD UPDATES, HEAL DETECTION & BODY LANGUAGE
   // =========================================================
   function updateNPCMoods(dt) {
     if (!Array.isArray(activeNPCs)) return;
@@ -12550,6 +12648,14 @@ if (wi.userData?.isCafeteriaMeal) continue;
     for (let i = 0; i < activeNPCs.length; i++) {
       const npc = activeNPCs[i];
       if (!npc || npc.isDead || npc.isSCP || npc.isZombie) continue;
+
+      const curHP = npc.health || 100;
+      const prevHP = trackedHealth.get(npc);
+      if (typeof prevHP === "number" && curHP > prevHP + 4) {
+        // NPC received healing (from a medic ally, SCP-999, or medical item)
+        window.setNPCMood(npc, "grateful", 25.0);
+      }
+      trackedHealth.set(npc, curHP);
 
       if (npc.moodTimer > 0) {
         npc.moodTimer -= dt;
