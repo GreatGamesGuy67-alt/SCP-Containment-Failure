@@ -117,14 +117,14 @@ function getHotbarTotalPoints() {
 const ROLE_CONFIG = {
   classD: {
     label: "Class-D Personnel",
-    minLevel: 1,
+    minLevel: 0,
     suitColor: 0xea580c,
     accentColor: 0x9a3412,
     hotbar: ["fists", "mop", "glass-shiv", null, null, null, null]
   },
   civilian: {
     label: "Civilian",
-    minLevel: 1,
+    minLevel: 0,
     suitColor: 0x3b82f6,
     accentColor: 0x1d4ed8,
     hotbar: ["fists", "water", "pizza", null, null, null, null]
@@ -155,7 +155,7 @@ const ROLE_CONFIG = {
     minLevel: 7,
     suitColor: 0xd97706,
     accentColor: 0x1e293b,
-    hotbar: ["fists", "P90", "302cal_ammo", "level3card", "medkit", "SCRAMBLE_goggles", null]
+    hotbar: ["fists", "scp-500-1", "302cal_ammo", "level3card", "medkit", "SCRAMBLE_goggles", "008stained_vial"]
   },
   "NU-7": {
     label: "MTF Nu-7 (Hammer Down)",
@@ -176,7 +176,7 @@ const ROLE_CONFIG = {
     minLevel: 14,
     suitColor: 0x14532d,
     accentColor: 0x052e16,
-    hotbar: ["fists", "P90", "302cal_ammo", "level4card", "medkit", "axe", null]
+    hotbar: ["fists", "P90", "302cal_ammo", "level4card", "medkit", "axe", "008stained_vial"]
   },
   deltacommand: {
     label: "CI Delta Command",
@@ -5291,7 +5291,7 @@ window.addEventListener("keydown", function (e) {
     if (!Array.isArray(window.mapColliders) || window.mapColliders.length === 0) return true;
     const dir = new THREE.Vector3().subVectors(toVec3, fromVec3);
     const dist = dir.length();
-    if (dist < 0.25) return true;
+    if (dist < 3.25) return true;
 
     scpCheckRay.set(fromVec3, dir.normalize());
     scpCheckRay.far = dist - 0.2;
@@ -6740,7 +6740,7 @@ window.addEventListener("keydown", function (e) {
 
       if (activeItem === "008stained_vial") {
         targetNPC.infected008 = true;
-        targetNPC.infectionTimer = 4.0; // Mutates silently after 4 seconds
+        targetNPC.infectionTimer = 6.0; // Mutates silently after 6 seconds
         if (typeof window.showStatusToast === "function") {
           window.showStatusToast(`🧪 Administered SCP-008 sample to ${targetNPC.id}.`, "#38bdf8");
         }
