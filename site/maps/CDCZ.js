@@ -1249,3 +1249,28 @@
     }
   };
 })();
+    // Fill the entire CDCZ Cafeteria serving counter & all 6 dining tables with meals
+    if (typeof window.summonItem === "function") {
+      // Serving counter line (X = -9.6 to -0.6 at Z = 16.35, Y = 1.18)
+      const counterSlots = [
+        [-9.5, "MRE"],
+        [-8.3, "water"],
+        [-7.1, "MRE"],
+        [-5.9, "water"],
+        [-4.7, "MRE"],
+        [-3.5, "water"],
+        [-2.3, "MRE"],
+        [-1.1, "coffee-beans"]
+      ];
+      counterSlots.forEach(([cx, item]) => {
+        window.summonItem(item, cx, 1.18, 16.35);
+      });
+
+      // Full meal setup on all 6 dining tables (Y = 0.84, aligned with the 4 tray spots per table)
+      tableCoords.forEach(([tx, tz], tIdx) => {
+        window.summonItem("MRE", tx - 0.72, 0.84, tz - 0.28);
+        window.summonItem("water", tx + 0.72, 0.84, tz - 0.28);
+        window.summonItem("MRE", tx + 0.72, 0.84, tz + 0.28);
+        window.summonItem(tIdx % 2 === 0 ? "water" : "coffee-beans", tx - 0.72, 0.84, tz + 0.28);
+      });
+    }
