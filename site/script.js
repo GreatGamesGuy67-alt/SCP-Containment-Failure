@@ -11115,3 +11115,559 @@ window.addEventListener("keydown", function (e) {
     window.registerEngineFrameHook(updateNPCDoorInteractions);
   }
 })();
+/*=========================================================/
+/===[ FOUNDATION STAFF CPR, STRETCHER & BODY EVACUATION ]==/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const NON_STAFF_ROLES = new Set([
+    "classD",
+    "Class-D",
+    "civilian",
+    "CI",
+    "deltacommand"
+  ]);
+
+  function isFoundationStaff(npc) {
+    return !!npc && !npc.isDead && !npc.isSCP && !npc.isZombie && !NON_STAFF_ROLES.has(npc.role);
+  }
+
+  function isSameTeam(npcA, npcB) {
+    if (!npcA || !npcB) return false;
+    if (npcA.role === "scientest" && npcB.role === "scientest") return true;
+    const secSet = new Set(["guard", "MTF", "epsillion11", "NU-7", "aplha1", "beta7", "GOC"]);
+    if (secSet.has(npcA.role) && secSet.has(npcB.role)) return true;
+    return isFoundationStaff(npcA) && isFoundationStaff(npcB);
+  }
+
+  // =========================================================
+  // 1. DROP-OFF LOCATIONS BY SECTOR (MEDBAY / SHELTER / CORNER)
+  // =========================================================
+  function getBodyDropOffPoint(originPos) {
+    const mapKey = typeof current_map === "string" ? current_map : "Sector2";
+
+    // In CDCZ: recessed corner alcoves between the North cell wall (Z = -18.3)
+    // and the North perimeter wall (Z = -24.0), beyond the Yellow Security Line (Z = -18.5)
+    if (mapKey === "CDCZ") {
+      const useEastCorner = originPos && originPos.x > 0;
+      return new THREE.Vector3(useEastCorner ? 9.8 : -9.8, 0, -21.2);
+    }
+
+    const dropZones = {
+      Sector1: new THREE.Vector3(-44.0, 0, -16.0),   // Sector 1 Anomaly Research / Med Lab
+      Sector2: new THREE.Vector3(-29.0, 0, 34.0),    // Sector 2 Breach Shelter / Triage Room
+      Sector3: new THREE.Vector3(0.0, 0, 0.0),
+      Sector4: new THREE.Vector3(0.0, 0, 0.0),
+      elevator: new THREE.Vector3(0.0, 0, 0.0),
+      outside: new THREE.Vector3(0.0, 0, 0.0),
+      outside_earth: new THREE.Vector3(0.0, 0, 0.0)
+    };
+    return (dropZones[mapKey] || new THREE.Vector3(0, 0, 0)).clone();
+  }
+
+  // =========================================================
+  // 2. 3D MEDICAL STRETCHER BUILDER (FOR SCIENTIST TEAMS)
+  // =========================================================
+  function createStretcherMesh() {
+    const group = new THREE.Group();
+
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      metalness: 0.88,
+      roughness: 0.25
+    });
+    const bedMat = new THREE.MeshStandardMaterial({
+      color: 0xea580c,
+      roughness: 0.72
+    });
+    const handleMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.6
+    });
+
+    // Canvas bed (1.9m long x 0.62m wide)
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 1.90), bedMat);
+    bed.position.y = 0.72;
+    group.add(bed);
+
+    // Side rails & carrying handles extending front and back
+    [-0.32, 0.32].forEach((rx) => {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.55, 10), frameMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(rx, 0.72, 0);
+      group.add(rail);
+
+      [-1.22, 1.22].forEach((hz) => {
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.18, 10), handleMat);
+        grip.rotation.x = Math.PI / 2;
+        grip.position.set(rx, 0.72, hz);
+        group.add(grip);
+      });
+    });
+
+    // Folded undercarriage legs
+    [-0.26, 0.26].forEach((lx) => {
+      [-0.65, 0.65].forEach((lz) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.34, 8), frameMat);
+        leg.position.set(lx, 0.54, lz);
+        group.add(leg);
+      });
+    });
+
+    group.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    return group;
+  }
+
+  // =========================================================
+  // 3. STATE CLEANUP & ANIMATION HELPERS
+  // =========================================================
+  function clearMedicTask(npc) {
+    if (!npc) return;
+    if (npc.medicTask && npc.medicTask.corpse) {
+      const c = npc.medicTask.corpse;
+      if (c.claimedByMedic === npc || c.claimedPartner === npc) {
+        c.claimedByMedic = null;
+        c.claimedPartner = null;
+        c.beingTransported = false;
+      }
+      if (c.stretcherMesh && c.stretcherMesh.parent) {
+        c.stretcherMesh.parent.remove(c.stretcherMesh);
+      }
+      c.stretcherMesh = null;
+    }
+
+    npc.medicTask = null;
+    if (npc.group && !npc.isDead && !npc.isCrouching) {
+      npc.group.scale.y = 1.0;
+    }
+    if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg && !npc.isDead && !npc.isSitting) {
+      npc.rig.leftLeg.hip.rotation.x = 0;
+      npc.rig.rightLeg.hip.rotation.x = 0;
+    }
+    if (npc.rig && npc.rig.leftArm && npc.rig.rightArm && !npc.isDead) {
+      npc.rig.leftArm.shoulder.rotation.x = 0;
+      npc.rig.rightArm.shoulder.rotation.x = 0;
+    }
+  }
+
+  function updateDeadNPCRegistryPosition(corpse) {
+    if (!corpse || !corpse.id || !window.deadNPCRegistry) return;
+    const mapName = typeof current_map === "string" ? current_map : "global";
+    const key = `${mapName}::${String(corpse.id).trim()}`;
+    const existing = window.deadNPCRegistry.get(key);
+    if (existing && corpse.group) {
+      existing.x = corpse.group.position.x;
+      existing.z = corpse.group.position.z;
+    }
+  }
+
+  // =========================================================
+  // 4. FINDING CORPSES & RECRUITING A PARTNER (GUARD OR SCIENTIST)
+  // =========================================================
+  function findUnclaimedCorpseForStaff(staffNPC) {
+    if (!Array.isArray(activeNPCs) || !staffNPC.group) return null;
+
+    let bestCorpse = null;
+    let bestDist = Infinity;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const cand = activeNPCs[i];
+      if (!cand || !cand.isDead || cand.isSCP || cand.isZombie) continue;
+      if (cand.evacuated || cand.claimedByMedic) continue;
+
+      const dist = Math.hypot(
+        cand.group.position.x - staffNPC.group.position.x,
+        cand.group.position.z - staffNPC.group.position.z
+      );
+
+      // Trigger if really close (<= 3.0 units) OR within visible eye range (<= 16.0 units with LOS)
+      const reallyClose = dist <= 3.0;
+      const inEyeRange =
+        dist <= 16.0 &&
+        typeof hasLineOfSight === "function" &&
+        hasLineOfSight(staffNPC.group.position, cand.group.position);
+
+      if ((reallyClose || inEyeRange) && dist < bestDist) {
+        bestDist = dist;
+        bestCorpse = cand;
+      }
+    }
+
+    return bestCorpse;
+  }
+
+  function findAvailablePartner(leadNPC, preferredRole) {
+    if (!Array.isArray(activeNPCs) || !leadNPC.group) return null;
+
+    let bestPartner = null;
+    let bestDist = 28.0;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const cand = activeNPCs[i];
+      if (!cand || cand === leadNPC || cand.isDead || cand.isSCP || cand.isZombie) continue;
+      if (!isFoundationStaff(cand)) continue;
+      if (cand.hostile || cand.isScared || cand.isHandsUp || cand.isDetained || cand.medicTask) continue;
+
+      // Scientists prefer another Scientist for stretcher duty; Guards prefer another Guard/MTF for drag duty
+      const roleMatch =
+        preferredRole === "scientest"
+          ? cand.role === "scientest"
+          : cand.role !== "scientest";
+
+      const dist = Math.hypot(
+        cand.group.position.x - leadNPC.group.position.x,
+        cand.group.position.z - leadNPC.group.position.z
+      );
+
+      const effectiveDist = roleMatch ? dist : dist + 8.0;
+      if (effectiveDist < bestDist) {
+        bestDist = effectiveDist;
+        bestPartner = cand;
+      }
+    }
+
+    return bestPartner;
+  }
+
+  // =========================================================
+  // 5. PER-FRAME CPR, PARTNER RECRUITMENT & STRETCHER/DRAG LOOP
+  // =========================================================
+  let scanCorpsesTimer = 0;
+
+  function updateStaffCPRAndEvacuation(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (!Array.isArray(activeNPCs)) return;
+
+    scanCorpsesTimer += dt;
+    const shouldScanNew = scanCorpsesTimer >= 0.45;
+    if (shouldScanNew) scanCorpsesTimer = 0;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc) continue;
+
+      // Cancel active medic duty if NPC dies, enters combat, or panics
+      if (npc.medicTask) {
+        if (npc.isDead || npc.hostile || npc.isScared || npc.isHandsUp || npc.isDetained) {
+          clearMedicTask(npc);
+          continue;
+        }
+      }
+
+      if (!isFoundationStaff(npc)) continue;
+      if (npc.hostile || npc.isScared || npc.isHandsUp || npc.isDetained) continue;
+
+      // 1. Scan for nearby or visible corpses if this staff member has no active task
+      if (!npc.medicTask && shouldScanNew) {
+        const corpse = findUnclaimedCorpseForStaff(npc);
+        if (corpse) {
+          if (npc.isSitting && typeof window.standNPCUp === "function") {
+            window.standNPCUp(npc);
+          }
+          if (npc.isConversing) {
+            npc.isConversing = false;
+            npc.conversationPartner = null;
+          }
+
+          corpse.claimedByMedic = npc;
+          npc.medicTask = {
+            phase: "run_to_body",
+            corpse: corpse,
+            cprDuration: 5.0 + Math.random() * 3.0, // 5 to 8 seconds of CPR
+            cprElapsed: 0,
+            waitPartnerTimer: 0,
+            partner: null,
+            useStretcher: npc.role === "scientest",
+            dropOff: getBodyDropOffPoint(corpse.group ? corpse.group.position : npc.group.position)
+          };
+
+          if (typeof window.switchNPCItem === "function") {
+            window.switchNPCItem(npc, "fists", false);
+          }
+
+          if (typeof window.npcSpeak === "function") {
+            const callout =
+              corpse.role === "classD"
+                ? "Inmate down! Checking pulse!"
+                : "Man down! Hold on, I'm coming!";
+            window.npcSpeak(npc, callout, "#38bdf8", 3.2, true);
+          }
+        }
+      }
+
+      const task = npc.medicTask;
+      if (!task) continue;
+      const corpse = task.corpse;
+      if (!corpse || !corpse.group) {
+        clearMedicTask(npc);
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // PHASE A: SPRINT TO THE BODY
+      // -------------------------------------------------------
+      if (task.phase === "run_to_body") {
+        const dx = corpse.group.position.x - npc.group.position.x;
+        const dz = corpse.group.position.z - npc.group.position.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (dist > 1.25) {
+          if ((!npc.path || npc.path.length === 0) && typeof findAStarPath === "function") {
+            npc.path = findAStarPath(npc.group.position, corpse.group.position);
+            npc.pathIndex = 0;
+          }
+          // Sprint boost toward the fallen person
+          const sprintExtra = 2.1 * dt;
+          if (npc.path && npc.pathIndex < npc.path.length) {
+            const wp = npc.path[npc.pathIndex];
+            const wx = wp.x - npc.group.position.x;
+            const wz = wp.z - npc.group.position.z;
+            const wd = Math.hypot(wx, wz);
+            if (wd > 0.25) {
+              npc.group.position.x += (wx / wd) * sprintExtra;
+              npc.group.position.z += (wz / wd) * sprintExtra;
+            }
+          }
+        } else {
+          // Arrived at body -> kneel down and start 5–8s CPR!
+          npc.path = [];
+          npc.pathIndex = 0;
+          npc.group.rotation.y = Math.atan2(dx, dz);
+          task.phase = "performing_cpr";
+          task.cprElapsed = 0;
+
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(npc, "No pulse—starting chest compressions!", "#f59e0b", 3.5, true);
+          }
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // PHASE B: KNEELING CPR CHEST COMPRESSION ANIMATION (5–8s)
+      // -------------------------------------------------------
+      if (task.phase === "performing_cpr") {
+        npc.path = [];
+        task.cprElapsed += dt;
+
+        // Kneeling crouch scale & rhythmic chest compression pumps (~2 pumps/sec)
+        const pumpCycle = Math.sin(task.cprElapsed * 12.5);
+        npc.group.scale.y = 0.60 + pumpCycle * 0.04;
+
+        if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+          npc.rig.leftLeg.hip.rotation.x = -0.85;
+          npc.rig.rightLeg.hip.rotation.x = -0.85;
+        }
+        if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+          const armPump = -1.15 + pumpCycle * 0.24;
+          npc.rig.leftArm.shoulder.rotation.x = armPump;
+          npc.rig.rightArm.shoulder.rotation.x = armPump;
+        }
+
+        // Mid-CPR callout
+        if (!task.midCprBark && task.cprElapsed >= task.cprDuration * 0.52) {
+          task.midCprBark = true;
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(npc, "Come on, stay with me! 1-2-3-4...", "#f59e0b", 3.0, false);
+          }
+        }
+
+        // After 5–8 seconds, give up on resuscitation and call for partner help!
+        if (task.cprElapsed >= task.cprDuration) {
+          npc.group.scale.y = 1.0;
+          if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+            npc.rig.leftLeg.hip.rotation.x = 0;
+            npc.rig.rightLeg.hip.rotation.x = 0;
+          }
+          if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+            npc.rig.leftArm.shoulder.rotation.x = 0;
+            npc.rig.rightArm.shoulder.rotation.x = 0;
+          }
+
+          task.phase = "calling_partner";
+          task.waitPartnerTimer = 0;
+
+          const partner = findAvailablePartner(npc, task.useStretcher ? "scientest" : "guard");
+          if (partner) {
+            task.partner = partner;
+            corpse.claimedPartner = partner;
+            partner.medicTask = {
+              phase: "partner_assisting",
+              corpse: corpse,
+              lead: npc
+            };
+            if (typeof window.switchNPCItem === "function") {
+              window.switchNPCItem(partner, "fists", false);
+            }
+            if (typeof findAStarPath === "function") {
+              partner.path = findAStarPath(partner.group.position, corpse.group.position);
+              partner.pathIndex = 0;
+            }
+          }
+
+          if (typeof window.npcSpeak === "function") {
+            const giveUpLine = task.useStretcher
+              ? "They're gone... Doctor, help me get a stretcher!"
+              : "No response, they're gone. Need another guard to help drag!";
+            window.npcSpeak(npc, giveUpLine, "#ef4444", 3.8, true);
+          }
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // PHASE C: WAIT FOR PARTNER TO ARRIVE AT BODY (OR SOLO DRAG FALLBACK)
+      // -------------------------------------------------------
+      if (task.phase === "calling_partner") {
+        npc.path = [];
+        task.waitPartnerTimer += dt;
+
+        const partner = task.partner;
+        const partnerValid = partner && !partner.isDead && !partner.hostile && !partner.isScared;
+        const partnerDist = partnerValid
+          ? Math.hypot(
+              partner.group.position.x - corpse.group.position.x,
+              partner.group.position.z - corpse.group.position.z
+            )
+          : 999;
+
+        // Once partner arrives within 2.2m (or after 7s fallback), begin transport!
+        if (partnerDist <= 2.2 || task.waitPartnerTimer >= 7.0) {
+          if (!partnerValid || partnerDist > 2.2) {
+            if (partner) clearMedicTask(partner);
+            task.partner = null;
+          }
+
+          task.phase = "transporting_body";
+          corpse.beingTransported = true;
+
+          // If Scientist team, attach 3D medical stretcher under the body!
+          if (task.useStretcher && typeof mapContainer !== "undefined" && !corpse.stretcherMesh) {
+            const stretcher = createStretcherMesh();
+            stretcher.position.copy(corpse.group.position);
+            stretcher.position.y = 0;
+            mapContainer.add(stretcher);
+            corpse.stretcherMesh = stretcher;
+          }
+
+          if (typeof findAStarPath === "function") {
+            npc.path = findAStarPath(npc.group.position, task.dropOff);
+            npc.pathIndex = 0;
+          }
+
+          if (typeof window.npcSpeak === "function") {
+            const moveMsg = task.useStretcher
+              ? "Got the stretcher—moving them to triage!"
+              : "Grab their shoulders—moving the body out!";
+            window.npcSpeak(npc, moveMsg, "#38bdf8", 3.2, true);
+          }
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // PHASE D: CARRY STRETCHER / DRAG BODY TO DROP-OFF ZONE
+      // -------------------------------------------------------
+      if (task.phase === "transporting_body") {
+        const dest = task.dropOff;
+        const distToDrop = Math.hypot(dest.x - npc.group.position.x, dest.z - npc.group.position.z);
+
+        if ((!npc.path || npc.path.length === 0) && distToDrop > 2.2 && typeof findAStarPath === "function") {
+          npc.path = findAStarPath(npc.group.position, dest);
+          npc.pathIndex = 0;
+        }
+
+        // Keep lead NPC's arms reaching back to hold stretcher/body
+        const leadYaw = npc.group.rotation.y;
+        if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+          npc.rig.leftArm.shoulder.rotation.x = 0.65;
+          npc.rig.rightArm.shoulder.rotation.x = 0.65;
+        }
+
+        // Position body (and stretcher if scientist team) right behind the lead carrier
+        const carryDist = task.useStretcher ? 1.45 : 1.15;
+        const bodyX = npc.group.position.x - Math.sin(leadYaw) * carryDist;
+        const bodyZ = npc.group.position.z - Math.cos(leadYaw) * carryDist;
+
+        corpse.group.position.x = bodyX;
+        corpse.group.position.z = bodyZ;
+        corpse.group.rotation.y = leadYaw;
+
+        if (corpse.stretcherMesh) {
+          corpse.group.position.y = 0.84;
+          corpse.stretcherMesh.position.set(bodyX, 0, bodyZ);
+          corpse.stretcherMesh.rotation.y = leadYaw;
+        } else {
+          corpse.group.position.y = 0.22;
+        }
+
+        // Position partner at the rear handles of the stretcher / ankles of dragged body
+        const partner = task.partner;
+        if (partner && !partner.isDead && partner.group) {
+          const rearDist = task.useStretcher ? 2.75 : 2.15;
+          const px = npc.group.position.x - Math.sin(leadYaw) * rearDist;
+          const pz = npc.group.position.z - Math.cos(leadYaw) * rearDist;
+          partner.group.position.x = px;
+          partner.group.position.z = pz;
+          partner.group.rotation.y = leadYaw;
+          partner.path = [];
+          if (partner.rig && partner.rig.leftArm && partner.rig.rightArm) {
+            partner.rig.leftArm.shoulder.rotation.x = -0.65;
+            partner.rig.rightArm.shoulder.rotation.x = -0.65;
+          }
+        }
+
+        // Arrived at drop-off zone -> lay body down cleanly and finish evacuation
+        if (distToDrop <= 2.4) {
+          if (corpse.stretcherMesh && corpse.stretcherMesh.parent) {
+            corpse.stretcherMesh.parent.remove(corpse.stretcherMesh);
+          }
+          corpse.stretcherMesh = null;
+          corpse.group.position.y = 0.22;
+          corpse.evacuated = true;
+          updateDeadNPCRegistryPosition(corpse);
+
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(npc, "Body secured at drop-off point.", "#22c55e", 3.0, false);
+          }
+
+          if (partner) clearMedicTask(partner);
+          clearMedicTask(npc);
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // PHASE E: PARTNER RUNNING TO ASSIST LEAD MEDIC
+      // -------------------------------------------------------
+      if (task.phase === "partner_assisting") {
+        const lead = task.lead;
+        if (!lead || lead.isDead || !lead.medicTask) {
+          clearMedicTask(npc);
+          continue;
+        }
+        if (lead.medicTask.phase === "calling_partner") {
+          const d = Math.hypot(
+            corpse.group.position.x - npc.group.position.x,
+            corpse.group.position.z - npc.group.position.z
+          );
+          if (d > 1.8 && (!npc.path || npc.path.length === 0) && typeof findAStarPath === "function") {
+            npc.path = findAStarPath(npc.group.position, corpse.group.position);
+            npc.pathIndex = 0;
+          }
+        }
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateStaffCPRAndEvacuation);
+  }
+})();
