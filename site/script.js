@@ -10959,80 +10959,39 @@ window.addEventListener("keydown", function (e) {
   }
 })();
 /*=========================================================/
-/========[ NPC DOOR, VENT & KEYCARD INTERACTION ]==========/
+/======[ NPC ROOM & CELL DOOR INTERACTION (FIXED) ]========/
 /=========================================================*/
 (function () {
   "use strict";
 
-  const ALL_KEYCARDS = [
-    "OmniCard",
-    "level6card",
-    "level5card",
-    "level4card",
-    "level3card",
-    "level2card",
-    "level1card"
-  ];
-
   let scannedMapKey = "";
-  let cachedDoors = []; // Array of { mesh, pos, kind, isOpen, lastToggleTime }
+  let cachedDoors = []; // Array of { mesh, handler, pos, kind, isOpen, lastToggleTime }
 
   // =========================================================
-  // 1. SCAN & CLASSIFY ALL INTERACTABLE DOORS & VENT GRATES
+  // 1. SCAN ONLY UNLOCKED ROOM DOORS & CELL DOORS (NEVER BLAST DOORS)
   // =========================================================
-  function classifyDoorMesh(mesh) {
-    const parent = mesh.parent;
-    const grandParent = parent ? parent.parent : null;
+  function classifySafeDoorMesh(mesh) {
+    if (!mesh || !mesh.geometry || !mesh.geometry.parameters) return null;
+    const p = mesh.geometry.parameters;
+    const w = p.width || 0;
+    const h = p.height || 0;
+    const d = p.depth || 0;
 
-    // 1. Vent Grates in Sector 2 (hinged around X, width ~1.46m, height ~1.28m)
-    if (mesh.geometry && mesh.geometry.parameters) {
-      const p = mesh.geometry.parameters;
-      if (Math.abs((p.width || 0) - 1.46) < 0.08 && Math.abs((p.height || 0) - 1.28) < 0.08) {
-        return "vent_grate";
-      }
-      // CDCZ cell doors (2.42m tall bar frame)
-      if (Math.abs((p.height || 0) - 2.42) < 0.08) {
-        return "cell_door";
-      }
-      // Standard metallic room doors in Sector 1 & Sector 2 (2.92m tall leaf)
-      if (Math.abs((p.height || 0) - 2.92) < 0.08) {
-        return "room_door";
-      }
+    // 1. CDCZ sliding cell doors (2.42m tall bar frame)
+    if (Math.abs(h - 2.42) < 0.06 && (Math.abs(d - 1.62) < 0.1 || Math.abs(w - 1.62) < 0.1)) {
+      return "cell_door";
     }
 
-    // 2. Check if this is a Blast Door leaf or Keycard Reader Pedestal
-    const checkGroup = grandParent || parent;
-    if (checkGroup) {
-      const box = new THREE.Box3().setFromObject(checkGroup);
-      const size = new THREE.Vector3();
-      box.getSize(size);
-      // Blast doors are ~6.0m wide x 4.6m tall gates
-      if (size.y >= 4.2 && (size.x >= 5.5 || size.z >= 5.5)) {
-        // Distinguish Sector-Exit Blast Doors (which trigger SwitchSector) from Local Airlock/Shelter Blast Doors
-        const wp = new THREE.Vector3();
-        checkGroup.getWorldPosition(wp);
-        const mapName = typeof current_map === "string" ? current_map : "";
-
-        const isSectorExit =
-          (mapName === "CDCZ" && wp.z < -20.0) ||
-          (mapName === "Sector1" && (wp.z > 38.0 || wp.z < -50.0)) ||
-          (mapName === "Sector2" && (wp.x < -21.0 || wp.x > 21.0 && wp.z < -14.0));
-
-        if (isSectorExit) return "sector_exit_door";
-
-        // SCP-173 Inner Chamber Blast Door in Sector 2 is at (30.0, 0, 34.0)
-        if (mapName === "Sector2" && Math.hypot(wp.x - 30.0, wp.z - 34.0) < 2.5) {
-          return "scp173_inner_door";
-        }
-
-        return "local_blast_door";
-      }
+    // 2. Sector 1 & Sector 2 standard metallic room doors (2.0m wide x 2.92m tall leaf)
+    if (Math.abs(w - 2.0) < 0.08 && Math.abs(h - 2.92) < 0.08) {
+      return "room_door";
     }
 
-    return "other";
+    // Never touch blast doors, keycard pedestals, or sector-transition triggers!
+    return null;
   }
 
-  function refreshMapDoorCache() {
+  function refreshSafeDoorCache() {
     const mapKey = typeof current_map === "string" ? current_map : "";
     if (typeof mapContainer === "undefined" || !mapContainer) return [];
     if (scannedMapKey === mapKey && cachedDoors.length > 0) return cachedDoors;
@@ -11046,8 +11005,8 @@ window.addEventListener("keydown", function (e) {
       const handler = obj.userData.onInteract;
       if (seenHandlers.has(handler)) return;
 
-      const kind = classifyDoorMesh(obj);
-      if (kind === "other") return;
+      const kind = classifySafeDoorMesh(obj);
+      if (!kind) return;
 
       seenHandlers.add(handler);
       const wp = new THREE.Vector3();
@@ -11067,79 +11026,7 @@ window.addEventListener("keydown", function (e) {
   }
 
   // =========================================================
-  // 2. NPC KEYCARD CLEARANCE & SAFE DOOR TRIGGER
-  // =========================================================
-  function getNPCKeycards(npc) {
-    const cards = [];
-    if (npc.heldItemName && ALL_KEYCARDS.includes(npc.heldItemName)) {
-      cards.push(npc.heldItemName);
-    }
-    if (Array.isArray(npc.loot)) {
-      for (let i = 0; i < npc.loot.length; i++) {
-        if (ALL_KEYCARDS.includes(npc.loot[i]) && !cards.includes(npc.loot[i])) {
-          cards.push(npc.loot[i]);
-        }
-      }
-    }
-    return cards;
-  }
-
-  /**
-   * Temporarily lends the NPC's own keycards during handler() so the map's
-   * built-in clearance check validates the NPC—not the player—and blocks
-   * accidental player teleportation when an NPC uses a sector exit door.
-   */
-  function triggerDoorAsNPC(npc, doorEntry) {
-    if (!npc || !doorEntry || typeof doorEntry.handler !== "function") return false;
-
-    const npcCards = getNPCKeycards(npc);
-    const savedHotbar = Array.isArray(hotbar_items) ? hotbar_items.slice() : null;
-    const savedInv = Array.isArray(invetory) ? invetory.slice() : null;
-    const origSwitchSector = window.SwitchSector;
-    const origSwitchMap = window.switchMap;
-    const origToast = window.showStatusToast;
-
-    let unlocked = false;
-
-    try {
-      // Suppress player-only UI toasts & prevent an NPC from teleporting the player
-      window.showStatusToast = function (msg) {
-        if (typeof msg === "string" && !msg.includes("ACCESS DENIED")) {
-          unlocked = true;
-        }
-      };
-      window.SwitchSector = function () {
-        unlocked = true;
-      };
-      window.switchMap = window.SwitchSector;
-
-      if (savedHotbar && savedInv) {
-        for (let i = 0; i < hotbar_items.length; i++) {
-          hotbar_items[i] = npcCards[i] || null;
-        }
-        for (let i = 0; i < invetory.length; i++) {
-          invetory[i] = null;
-        }
-      }
-
-      doorEntry.handler();
-    } finally {
-      if (savedHotbar) {
-        for (let i = 0; i < hotbar_items.length; i++) hotbar_items[i] = savedHotbar[i];
-      }
-      if (savedInv) {
-        for (let i = 0; i < invetory.length; i++) invetory[i] = savedInv[i];
-      }
-      window.SwitchSector = origSwitchSector;
-      window.switchMap = origSwitchMap;
-      window.showStatusToast = origToast;
-    }
-
-    return unlocked;
-  }
-
-  // =========================================================
-  // 3. AUTONOMOUS NPC DOOR OPENING & CLOSING LOOP
+  // 2. AUTONOMOUS NPC ROOM & CELL DOOR OPENING / CLOSING
   // =========================================================
   let doorScanTimer = 0;
 
@@ -11147,7 +11034,7 @@ window.addEventListener("keydown", function (e) {
     if (typeof isDead !== "undefined" && isDead) return;
     if (!Array.isArray(activeNPCs) || activeNPCs.length === 0) return;
 
-    const doors = refreshMapDoorCache();
+    const doors = refreshSafeDoorCache();
     if (doors.length === 0) return;
 
     doorScanTimer += dt;
@@ -11160,11 +11047,10 @@ window.addEventListener("keydown", function (e) {
       const door = doors[dIdx];
       if (now - door.lastToggleTime < 2200) continue;
 
-      // Refresh live world position (in case a sliding door leaf moved)
       door.mesh.getWorldPosition(door.pos);
 
       let nearestOpener = null;
-      let nearestDist = 2.75;
+      let nearestDist = 2.6;
 
       for (let i = 0; i < activeNPCs.length; i++) {
         const npc = activeNPCs[i];
@@ -11177,7 +11063,6 @@ window.addEventListener("keydown", function (e) {
         );
         if (dist > nearestDist) continue;
 
-        // Check if NPC is actually moving or facing toward the door
         const isMoving = npc.path && npc.pathIndex < npc.path.length;
         const toDoorX = door.pos.x - npc.group.position.x;
         const toDoorZ = door.pos.z - npc.group.position.z;
@@ -11191,8 +11076,8 @@ window.addEventListener("keydown", function (e) {
         }
       }
 
-      // 1. Auto-close open room doors / shelter doors 6 seconds after NPCs walk clear
-      if (!nearestOpener && door.isOpen && (door.kind === "room_door" || door.kind === "local_blast_door")) {
+      // Auto-close room doors 6.5 seconds after NPCs walk away
+      if (!nearestOpener && door.isOpen && door.kind === "room_door") {
         if (now - door.lastToggleTime > 6500) {
           const playerNear =
             typeof Player_X !== "undefined" &&
@@ -11208,84 +11093,15 @@ window.addEventListener("keydown", function (e) {
 
       if (!nearestOpener) continue;
 
-      // 2. Standard Room Doors & Cell Doors -> Open directly with [E] interaction
-      if (door.kind === "room_door" || door.kind === "cell_door") {
-        if (!door.isOpen) {
-          door.handler();
-          door.isOpen = true;
-          door.lastToggleTime = now;
-          nearestOpener.repathTimer = 0;
-        }
-        continue;
-      }
-
-      // 3. Vent Grates -> Fleeing/scared Class-D or Scientists open vent grates to hide!
-      if (door.kind === "vent_grate") {
-        if (!door.isOpen && (nearestOpener.isScared || nearestOpener.role === "classD")) {
-          door.handler();
-          door.isOpen = true;
-          door.lastToggleTime = now;
-          if (typeof window.setNPCCrouch === "function") {
-            window.setNPCCrouch(nearestOpener, true);
-            nearestOpener.crouchTimer = 8.0;
-          }
-        }
-        continue;
-      }
-
-      // 4. Local Keycard Blast Doors (e.g., Breach Shelter, 173 Outer Airlock)
-      if (door.kind === "local_blast_door") {
-        if (!door.isOpen) {
-          const npcCards = getNPCKeycards(nearestOpener);
-          if (npcCards.length > 0) {
-            if (typeof window.switchNPCItem === "function") {
-              window.switchNPCItem(nearestOpener, npcCards[0], false);
-            }
-            const opened = triggerDoorAsNPC(nearestOpener, door);
-            door.lastToggleTime = now;
-            if (opened) {
-              door.isOpen = true;
-              nearestOpener.repathTimer = 0;
-            }
-          }
-        }
-        continue;
-      }
-
-      // 5. SCP-173 Inner Chamber Blast Door -> Staff keep it SEALED unless panicking/sabotaging
-      if (door.kind === "scp173_inner_door") {
-        if (!door.isOpen && nearestOpener.role === "CI") {
-          const npcCards = getNPCKeycards(nearestOpener);
-          if (npcCards.length > 0 && triggerDoorAsNPC(nearestOpener, door)) {
-            door.isOpen = true;
-            door.lastToggleTime = now;
-          }
-        }
-        continue;
-      }
-
-      // 6. Sector Checkpoint Blast Doors (CDCZ <-> Sector 1 <-> Sector 2)
-      if (door.kind === "sector_exit_door") {
-        const npcCards = getNPCKeycards(nearestOpener);
-        if (npcCards.length > 0) {
-          const canPass = triggerDoorAsNPC(nearestOpener, door);
-          door.lastToggleTime = now;
-          if (canPass && !nearestOpener.hostile && !nearestOpener.isFollowingPlayer) {
-            // NPC swipes keycard and transitions into the adjacent sector
-            if (typeof window.npcSpeak === "function") {
-              window.npcSpeak(nearestOpener, "*Swipes keycard at sector airlock*", "#38bdf8", 2.2, false);
-            }
-            nearestOpener.isDead = true;
-            if (nearestOpener.group && nearestOpener.group.parent) {
-              nearestOpener.group.parent.remove(nearestOpener.group);
-            }
-          }
-        }
+      if (!door.isOpen) {
+        door.handler();
+        door.isOpen = true;
+        door.lastToggleTime = now;
+        nearestOpener.repathTimer = 0;
       }
     }
   }
 
-  // Reset door cache whenever switching maps
   if (typeof window.LoadCurrentMap === "function") {
     const prevLoad = window.LoadCurrentMap;
     window.LoadCurrentMap = function () {
