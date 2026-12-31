@@ -12465,3 +12465,120 @@ if (wi.userData?.isCafeteriaMeal) continue;
     window.registerEngineFrameHook(updateZombieResurrectionAndHorde);
   }
 })();
+/*=========================================================/
+/=============[ NPC MOODS & EMOTIONS MODULE ]==============/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  // Mood states: "calm" | "happy" | "annoyed" | "angry" | "scared" | "grateful"
+  window.setNPCMood = function (npc, mood, durationSec = 16.0) {
+    if (!npc || npc.isDead || npc.isSCP || npc.isZombie) return;
+    npc.mood = mood;
+    npc.moodTimer = durationSec;
+  };
+
+  function getBaselineMood(npc) {
+    if (!npc) return "calm";
+    if (npc.isScared || npc.isDetained || npc.isHandsUp) return "scared";
+    if (npc.hostile) return "angry";
+    if (npc.isPlayingBasketball || npc.isSitting) return "happy";
+    return "calm";
+  }
+
+  // =========================================================
+  // 1. MOOD REACTIONS IN [T] CHAT (NO PERSISTENT GRUDGES)
+  // =========================================================
+  const INSULT_REGEX =
+    /\b(stupid|idiot|dumb|trash|loser|ugly|shut up|useless|coward|clown|moron|pathetic|hate you|suck|bozo|nerd|pig)\b/i;
+  const APOLOGY_REGEX = /\b(sorry|apologize|my bad|forgive me)\b/i;
+  const KIND_REGEX = /\b(thanks|thank you|good job|respect|nice|cool|appreciate|hero)\b/i;
+
+  if (typeof NPC_SLM_ENGINE !== "undefined" && typeof NPC_SLM_ENGINE.generateReply === "function") {
+    const prevGenerateReply = NPC_SLM_ENGINE.generateReply.bind(NPC_SLM_ENGINE);
+
+    NPC_SLM_ENGINE.generateReply = function (npc, rawText) {
+      const text = String(rawText || "").trim();
+
+      if (INSULT_REGEX.test(text)) {
+        if (npc.mood === "annoyed" || npc.mood === "angry") {
+          window.setNPCMood(npc, "angry", 22.0);
+          npc.isFollowingPlayer = false;
+          const line =
+            npc.role === "guard"
+              ? "Keep talking like that and you're going in cuffs."
+              : npc.role === "scientest"
+                ? "I'm done talking to you. Leave me alone."
+                : "Back off before we have a real problem.";
+          if (typeof window.npcSpeak === "function") window.npcSpeak(npc, line, "#ef4444", 3.2, true);
+          return line;
+        }
+
+        window.setNPCMood(npc, "annoyed", 18.0);
+        const line = "Watch your tone—I'm not in the mood for that.";
+        if (typeof window.npcSpeak === "function") window.npcSpeak(npc, line, "#f59e0b", 3.0, true);
+        return line;
+      }
+
+      if (APOLOGY_REGEX.test(text) && (npc.mood === "annoyed" || npc.mood === "angry")) {
+        window.setNPCMood(npc, "calm", 10.0);
+        const line = "Alright, apology accepted. Just keep it civil.";
+        if (typeof window.npcSpeak === "function") window.npcSpeak(npc, line, "#38bdf8", 3.0, true);
+        return line;
+      }
+
+      if (KIND_REGEX.test(text) && npc.mood !== "angry") {
+        window.setNPCMood(npc, "grateful", 18.0);
+      }
+
+      if (npc.mood === "angry" && /\b(follow me|come with me)\b/i.test(text)) {
+        const line = "No thanks—I'm not following you right now.";
+        if (typeof window.npcSpeak === "function") window.npcSpeak(npc, line, "#f97316", 3.0, true);
+        return line;
+      }
+
+      return prevGenerateReply(npc, rawText);
+    };
+  }
+
+  // =========================================================
+  // 2. PER-FRAME MOOD UPDATES & BODY LANGUAGE POSTURE
+  // =========================================================
+  function updateNPCMoods(dt) {
+    if (!Array.isArray(activeNPCs)) return;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isDead || npc.isSCP || npc.isZombie) continue;
+
+      if (npc.moodTimer > 0) {
+        npc.moodTimer -= dt;
+        if (npc.moodTimer <= 0) {
+          npc.mood = getBaselineMood(npc);
+        }
+      } else {
+        npc.mood = getBaselineMood(npc);
+      }
+
+      if (npc.rig && npc.rig.head) {
+        if (npc.mood === "scared") {
+          npc.rig.head.rotation.x = 0.18;
+          npc.rig.head.rotation.z = 0;
+        } else if (npc.mood === "angry" || npc.mood === "annoyed") {
+          npc.rig.head.rotation.x = -0.10;
+          npc.rig.head.rotation.z = 0;
+        } else if (npc.mood === "happy" || npc.mood === "grateful") {
+          npc.rig.head.rotation.x = 0;
+          npc.rig.head.rotation.z = Math.sin(performance.now() * 0.004 + i) * 0.06;
+        } else {
+          npc.rig.head.rotation.x = 0;
+          npc.rig.head.rotation.z = 0;
+        }
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateNPCMoods);
+  }
+})();
