@@ -10057,6 +10057,7 @@ window.addEventListener("keydown", function (e) {
         for (let w = window.worldItems.length - 1; w >= 0; w--) {
           const wi = window.worldItems[w];
           if (!wi || !wi.userData?.itemName) continue;
+ if (wi.userData?.isCafeteriaMeal) continue;
           const d = Math.hypot(wi.position.x - npc.group.position.x, wi.position.z - npc.group.position.z);
           if (d <= 1.65) {
             const picked = wi.userData.itemName;
@@ -12146,6 +12147,7 @@ window.addEventListener("keydown", function (e) {
     for (let i = 0; i < window.worldItems.length; i++) {
       const wi = window.worldItems[i];
       if (!wi || !wi.visible || !wi.userData?.itemName) continue;
+if (wi.userData?.isCafeteriaMeal) continue;
       if (isItemClaimedByOtherNPC(wi, npc)) continue;
 
       const itemName = wi.userData.itemName;
