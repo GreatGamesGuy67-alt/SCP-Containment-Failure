@@ -6778,7 +6778,7 @@ window.addEventListener("keydown", function (e) {
 
       if (activeItem === "008stained_vial") {
         targetNPC.infected008 = true;
-        targetNPC.infectionTimer = 6.0; // Mutates silently after 6 seconds
+        targetNPC.infectionTimer = 9.0; // Mutates silently after 9 seconds
         if (typeof window.showStatusToast === "function") {
           window.showStatusToast(`🧪 Administered SCP-008 sample to ${targetNPC.id}.`, "#38bdf8");
         }
@@ -11669,5 +11669,328 @@ window.addEventListener("keydown", function (e) {
 
   if (typeof window.registerEngineFrameHook === "function") {
     window.registerEngineFrameHook(updateStaffCPRAndEvacuation);
+  }
+})();
+/*=========================================================/
+/======[ NPC PEER-TO-PEER FIELD HEALING MODULE ]===========/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const CRITICAL_HP_THRESHOLD = 40;
+  const HEAL_SCAN_RADIUS = 18.0;
+
+  const FOUNDATION_ROLES = new Set([
+    "scientest",
+    "guard",
+    "MTF",
+    "beta7",
+    "NU-7",
+    "epsillion11",
+    "aplha1",
+    "GOC",
+    "SiD",
+    "EC",
+    "council108",
+    "O5"
+  ]);
+
+  const INSURGENT_ROLES = new Set([
+    "CI",
+    "deltacommand"
+  ]);
+
+  const PRISONER_ROLES = new Set([
+    "classD",
+    "Class-D",
+    "civilian"
+  ]);
+
+  // =========================================================
+  // 1. ALLY & MEDICAL SUPPLY HELPERS
+  // =========================================================
+  function canHealTarget(medic, patient) {
+    if (!medic || !patient || medic === patient) return false;
+    if (medic.isDead || patient.isDead) return false;
+    if (medic.isSCP || medic.isZombie || patient.isSCP || patient.isZombie) return false;
+
+    // Never heal an active combat enemy
+    if (medic.combatTarget === patient || patient.combatTarget === medic) return false;
+
+    // Foundation staff help fellow Foundation staff (and non-hostile prisoners)
+    if (FOUNDATION_ROLES.has(medic.role)) {
+      if (FOUNDATION_ROLES.has(patient.role)) return true;
+      if (PRISONER_ROLES.has(patient.role) && !patient.hostile) return true;
+      return false;
+    }
+
+    // Class-D / Civilians help fellow Class-D / Civilians
+    if (PRISONER_ROLES.has(medic.role)) {
+      return PRISONER_ROLES.has(patient.role);
+    }
+
+    // Chaos Insurgency helps fellow Insurgents & Class-D
+    if (INSURGENT_ROLES.has(medic.role)) {
+      return INSURGENT_ROLES.has(patient.role) || PRISONER_ROLES.has(patient.role);
+    }
+
+    return false;
+  }
+
+  function getBestMedicalItemForPatient(medic, patient) {
+    const pool = [];
+    if (Array.isArray(medic.loot)) pool.push(...medic.loot);
+    if (medic.heldItemName) pool.push(medic.heldItemName);
+
+    const needs008Cure = !!patient.infected008;
+    const isCritical = (patient.health || 100) <= CRITICAL_HP_THRESHOLD;
+
+    if (needs008Cure) {
+      if (pool.includes("scp-500")) return "scp-500";
+      if (pool.includes("scp-500-1")) return "scp-500-1";
+    }
+
+    if (isCritical) {
+      if (pool.includes("medkit")) return "medkit";
+      if (pool.includes("bandage")) return "bandage";
+      if (pool.includes("scp-500")) return "scp-500";
+      if (pool.includes("scp-500-1")) return "scp-500-1";
+    }
+
+    return null;
+  }
+
+  function consumeMedicalItem(medic, itemName) {
+    if (Array.isArray(medic.loot)) {
+      const idx = medic.loot.indexOf(itemName);
+      if (idx !== -1) {
+        medic.loot.splice(idx, 1);
+        return true;
+      }
+    }
+    if (medic.heldItemName === itemName) {
+      medic.heldItemName = "fists";
+      if (typeof window.equipNPCItem === "function") {
+        window.equipNPCItem(medic, null);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function clearHealTask(medic) {
+    if (!medic) return;
+    if (medic.healAllyTask && medic.healAllyTask.patient) {
+      if (medic.healAllyTask.patient.beingHealedBy === medic) {
+        medic.healAllyTask.patient.beingHealedBy = null;
+      }
+    }
+    medic.healAllyTask = null;
+    if (medic.rig && medic.rig.rightArm && !medic.isDead) {
+      medic.rig.rightArm.shoulder.rotation.x = 0;
+    }
+  }
+
+  // =========================================================
+  // 2. SCAN FOR CRITICALLY INJURED ALLIES IN RANGE / LOS
+  // =========================================================
+  function findCriticallyInjuredAlly(medic) {
+    if (!Array.isArray(activeNPCs) || !medic.group) return null;
+
+    let bestPatient = null;
+    let bestItem = null;
+    let bestDist = HEAL_SCAN_RADIUS;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const cand = activeNPCs[i];
+      if (!canHealTarget(medic, cand)) continue;
+      if (cand.beingHealedBy && cand.beingHealedBy !== medic) continue;
+
+      const medItem = getBestMedicalItemForPatient(medic, cand);
+      if (!medItem) continue;
+
+      const dist = Math.hypot(
+        cand.group.position.x - medic.group.position.x,
+        cand.group.position.z - medic.group.position.z
+      );
+      if (dist > bestDist) continue;
+
+      const hasLOS =
+        dist <= 3.5 ||
+        typeof hasLineOfSight !== "function" ||
+        hasLineOfSight(medic.group.position, cand.group.position);
+
+      if (hasLOS) {
+        bestDist = dist;
+        bestPatient = cand;
+        bestItem = medItem;
+      }
+    }
+
+    return bestPatient ? { patient: bestPatient, item: bestItem } : null;
+  }
+
+  // =========================================================
+  // 3. PER-FRAME FIELD HEALING LOOP
+  // =========================================================
+  let healScanTimer = 0;
+
+  function updateNPCPeerHealing(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (!Array.isArray(activeNPCs)) return;
+
+    healScanTimer += dt;
+    const doScan = healScanTimer >= 0.5;
+    if (doScan) healScanTimer = 0;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const medic = activeNPCs[i];
+      if (!medic || medic.isDead || medic.isSCP || medic.isZombie) continue;
+
+      // Cancel active field-healing if medic enters combat, panics, or gets detained
+      if (medic.healAllyTask) {
+        if (medic.hostile || medic.isScared || medic.isHandsUp || medic.isDetained) {
+          clearHealTask(medic);
+          continue;
+        }
+      }
+
+      if (medic.hostile || medic.isScared || medic.isHandsUp || medic.isDetained || medic.medicTask) {
+        continue;
+      }
+
+      // 1. Look for a critically injured ally if idle/patrolling
+      if (!medic.healAllyTask && doScan) {
+        const match = findCriticallyInjuredAlly(medic);
+        if (match) {
+          if (medic.isSitting && typeof window.standNPCUp === "function") {
+            window.standNPCUp(medic);
+          }
+          if (medic.isConversing) {
+            medic.isConversing = false;
+            medic.conversationPartner = null;
+          }
+
+          match.patient.beingHealedBy = medic;
+          medic.healAllyTask = {
+            phase: "approaching",
+            patient: match.patient,
+            item: match.item,
+            patchTimer: 0
+          };
+
+          if (typeof window.equipNPCItem === "function") {
+            window.equipNPCItem(medic, match.item);
+            medic.heldItemName = match.item;
+          }
+
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(medic, `Hold on ${match.patient.id}, I've got medical gear!`, "#22c55e", 3.0, true);
+          }
+        }
+      }
+
+      const task = medic.healAllyTask;
+      if (!task) continue;
+      const patient = task.patient;
+
+      // Abort if patient died or was already healed above threshold
+      if (
+        !patient ||
+        patient.isDead ||
+        !patient.group ||
+        (!patient.infected008 && (patient.health || 100) > CRITICAL_HP_THRESHOLD + 15)
+      ) {
+        clearHealTask(medic);
+        continue;
+      }
+
+      const dx = patient.group.position.x - medic.group.position.x;
+      const dz = patient.group.position.z - medic.group.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      // -------------------------------------------------------
+      // PHASE A: RUN TO INJURED ALLY
+      // -------------------------------------------------------
+      if (task.phase === "approaching") {
+        if (dist > 1.45) {
+          if ((!medic.path || medic.path.length === 0) && typeof findAStarPath === "function") {
+            medic.path = findAStarPath(medic.group.position, patient.group.position);
+            medic.pathIndex = 0;
+          }
+          // Sprint boost toward wounded teammate
+          if (medic.path && medic.pathIndex < medic.path.length) {
+            const wp = medic.path[medic.pathIndex];
+            const wx = wp.x - medic.group.position.x;
+            const wz = wp.z - medic.group.position.z;
+            const wd = Math.hypot(wx, wz);
+            if (wd > 0.25) {
+              medic.group.position.x += (wx / wd) * 1.8 * dt;
+              medic.group.position.z += (wz / wd) * 1.8 * dt;
+            }
+          }
+        } else {
+          medic.path = [];
+          medic.pathIndex = 0;
+          task.phase = "patching";
+          task.patchTimer = 2.4;
+
+          // Ask injured ally to pause briefly while being patched up
+          if (!patient.hostile && !patient.isScared) {
+            patient.path = [];
+            patient.pathIndex = 0;
+          }
+
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(medic, "Stay still—patching you up!", "#22c55e", 2.5, true);
+          }
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // PHASE B: APPLY MEDKIT / BANDAGE / SCP-500 (2.4 SECONDS)
+      // -------------------------------------------------------
+      if (task.phase === "patching") {
+        if (dist > 2.4) {
+          task.phase = "approaching";
+          continue;
+        }
+
+        medic.path = [];
+        medic.group.rotation.y = Math.atan2(dx, dz);
+        patient.group.rotation.y = Math.atan2(-dx, -dz);
+
+        // Animate applying medical item with right arm
+        if (medic.rig && medic.rig.rightArm) {
+          medic.rig.rightArm.shoulder.rotation.x = -0.95 + Math.sin(performance.now() * 0.014) * 0.18;
+        }
+
+        task.patchTimer -= dt;
+        if (task.patchTimer <= 0) {
+          if (consumeMedicalItem(medic, task.item)) {
+            if (task.item === "medkit") {
+              patient.health = Math.min(patient.maxHealth || 100, (patient.health || 0) + 65);
+            } else if (task.item === "bandage") {
+              patient.health = Math.min(patient.maxHealth || 100, (patient.health || 0) + 30);
+            } else if (task.item === "scp-500" || task.item === "scp-500-1") {
+              patient.health = patient.maxHealth || 100;
+              patient.infected008 = false;
+              patient.infectionTimer = 0;
+            }
+
+            if (typeof window.npcSpeak === "function") {
+              window.npcSpeak(patient, "Thanks—I'm back on my feet!", "#38bdf8", 2.8, true);
+            }
+          }
+
+          clearHealTask(medic);
+        }
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateNPCPeerHealing);
   }
 })();
