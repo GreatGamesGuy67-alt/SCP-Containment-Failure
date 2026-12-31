@@ -10631,3 +10631,330 @@ window.addEventListener("keydown", function (e) {
     window.registerEngineFrameHook(updateClassDBasketball);
   }
 })();
+/*=========================================================/
+/===[ ALL-NPC DYNAMIC ITEM SWITCHING & CONTRABAND CHECK ]==/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const SECURITY_ROLES = new Set([
+    "guard",
+    "MTF",
+    "epsillion11",
+    "NU-7",
+    "aplha1",
+    "beta7",
+    "GOC"
+  ]);
+
+  const MTF_STRICT_ROLES = new Set([
+    "MTF",
+    "epsillion11",
+    "NU-7",
+    "aplha1",
+    "beta7",
+    "GOC"
+  ]);
+
+  const INSURGENT_ROLES = new Set([
+    "CI",
+    "deltacommand"
+  ]);
+
+  const COMBAT_PRIORITY = [
+    "P90",
+    "deagle",
+    "glock16",
+    "axe",
+    "glass-shiv",
+    "mop",
+    "fists"
+  ];
+
+  const WORK_PRIORITY_BY_ROLE = {
+    scientest: ["level3card", "level2card", "eye_drops", "vial", "fists"],
+    guard: ["level2card", "glock16", "fists"],
+    MTF: ["P90", "level3card", "fists"],
+    beta7: ["P90", "SCRAMBLE_goggles", "level3card", "fists"],
+    "NU-7": ["P90", "deagle", "level3card", "fists"],
+    epsillion11: ["P90", "level4card", "fists"],
+    aplha1: ["P90", "deagle", "level5card", "fists"],
+    GOC: ["P90", "level4card", "fists"],
+    CI: ["P90", "axe", "level4card", "fists"],
+    deltacommand: ["P90", "deagle", "level5card", "fists"],
+    SiD: ["level6card", "deagle", "fists"],
+    EC: ["level5card", "glock16", "fists"],
+    council108: ["level5card", "deagle", "fists"],
+    O5: ["OmniCard", "deagle", "fists"],
+    classD: ["mop", "water", "pizza", "fists"],
+    civilian: ["water", "pizza", "fists"]
+  };
+
+  // =========================================================
+  // 1. HELPER: BUILD FULL INVENTORY POOL & SWITCH HELD ITEM
+  // =========================================================
+  function getNPCInventoryPool(npc) {
+    const pool = new Set(["fists"]);
+    if (Array.isArray(npc.loot)) {
+      for (let i = 0; i < npc.loot.length; i++) {
+        if (npc.loot[i]) pool.add(npc.loot[i]);
+      }
+    }
+    if (npc.heldItemName) pool.add(npc.heldItemName);
+    return pool;
+  }
+
+  function isSecurityWatchingNPC(npc) {
+    if (!Array.isArray(activeNPCs) || !npc.group) return false;
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const other = activeNPCs[i];
+      if (!other || other === npc || other.isDead || other.isZombie || other.isSCP) continue;
+      if (!SECURITY_ROLES.has(other.role)) continue;
+
+      const d = Math.hypot(
+        other.group.position.x - npc.group.position.x,
+        other.group.position.z - npc.group.position.z
+      );
+      if (d <= 14.0 && typeof hasLineOfSight === "function" && hasLineOfSight(other.group.position, npc.group.position)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isNearInteractableDoor(npc) {
+    if (typeof mapContainer === "undefined" || !mapContainer || !npc.group) return false;
+    let nearDoor = false;
+    const wp = new THREE.Vector3();
+    mapContainer.traverse((obj) => {
+      if (nearDoor || !obj.isMesh || typeof obj.userData?.onInteract !== "function") return;
+      obj.getWorldPosition(wp);
+      if (Math.hypot(wp.x - npc.group.position.x, wp.z - npc.group.position.z) <= 2.6) {
+        nearDoor = true;
+      }
+    });
+    return nearDoor;
+  }
+
+  window.switchNPCItem = function (npc, nextItem, announce = false) {
+    if (!npc || npc.isDead || npc.isSCP || npc.isZombie) return;
+    const target = nextItem || "fists";
+    if ((npc.heldItemName || "fists") === target) return;
+
+    // Save previous non-fist item back into npc.loot so nothing is ever lost when switching
+    if (npc.heldItemName && npc.heldItemName !== "fists" && Array.isArray(npc.loot)) {
+      if (!npc.loot.includes(npc.heldItemName)) {
+        npc.loot.push(npc.heldItemName);
+      }
+    }
+
+    if (typeof window.equipNPCItem === "function") {
+      window.equipNPCItem(npc, target === "fists" ? null : target);
+    }
+    npc.heldItemName = target;
+    npc.itemSwitchCooldown = 1.4;
+
+    if (announce && typeof window.npcSpeak === "function") {
+      const display =
+        typeof window.getDisplayItemName === "function" ? window.getDisplayItemName(target) : target;
+      window.npcSpeak(npc, `*Switched to ${display}*`, "#94a3b8", 2.0, false);
+    }
+  };
+
+  // =========================================================
+  // 2. CONTEXT-AWARE ITEM SELECTION FOR EVERY NPC
+  // =========================================================
+  function evaluateBestItemForNPC(npc) {
+    const pool = getNPCInventoryPool(npc);
+
+    // 1. Hands-up, detained, or playing basketball -> unarmed ("fists")
+    if (npc.isHandsUp || npc.isDetained || npc.isPlayingBasketball) {
+      return "fists";
+    }
+
+    // 2. Scared & sprinting away -> holster heavy gear ("fists") to run faster
+    if (npc.isScared) {
+      return "fists";
+    }
+
+    // 3. In active combat / hostile -> switch to strongest weapon (P90 -> deagle -> glock16 -> axe -> shiv -> mop -> fists)
+    if (npc.hostile || npc.combatTarget) {
+      for (let i = 0; i < COMBAT_PRIORITY.length; i++) {
+        if (pool.has(COMBAT_PRIORITY[i])) {
+          return COMBAT_PRIORITY[i];
+        }
+      }
+      return "fists";
+    }
+
+    // 4. Class-D & Civilian stealth rule: hide contraband if a Guard/MTF is watching (unless reckless!)
+    if (npc.role === "classD" || npc.role === "civilian") {
+      const guardNearby = isSecurityWatchingNPC(npc);
+      if (guardNearby && !npc.recklessContraband) {
+        if (pool.has("mop")) return "mop";
+        if (pool.has("water")) return "water";
+        return "fists";
+      }
+      // When no guards are watching (or if reckless), Class-D may hold shiv, keycard, or mop
+      if (npc.idleCycleItem && pool.has(npc.idleCycleItem)) {
+        return npc.idleCycleItem;
+      }
+    }
+
+    // 5. Approaching a locked door -> pull out highest keycard
+    if (isNearInteractableDoor(npc)) {
+      const cardOrder = ["OmniCard", "level6card", "level5card", "level4card", "level3card", "level2card", "level1card"];
+      for (let i = 0; i < cardOrder.length; i++) {
+        if (pool.has(cardOrder[i])) return cardOrder[i];
+      }
+    }
+
+    // 6. Calm patrol / work routine -> cycle naturally between role items or use role default
+    if (npc.idleCycleItem && pool.has(npc.idleCycleItem)) {
+      return npc.idleCycleItem;
+    }
+
+    const roleDefaults = WORK_PRIORITY_BY_ROLE[npc.role] || ["fists"];
+    for (let i = 0; i < roleDefaults.length; i++) {
+      if (pool.has(roleDefaults[i])) return roleDefaults[i];
+    }
+
+    return "fists";
+  }
+
+  // =========================================================
+  // 3. GUARD & MTF CONTRABAND CHECK ON CLASS-D / CIVILIAN NPCS
+  // =========================================================
+  function checkNPCContrabandInHand(securityNPC, dt) {
+    if (!securityNPC || securityNPC.isDead || securityNPC.isZombie || securityNPC.isSCP) return;
+    if (!SECURITY_ROLES.has(securityNPC.role)) return;
+    if (securityNPC.protocolForgotten) return;
+    if (!Array.isArray(activeNPCs)) return;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const suspect = activeNPCs[i];
+      if (!suspect || suspect === securityNPC || suspect.isDead || suspect.isZombie || suspect.isSCP) continue;
+      if (suspect.role !== "classD" && suspect.role !== "civilian") continue;
+      if (suspect.isDetained) continue;
+
+      const held = suspect.heldItemName;
+      const holdingContraband =
+        held && typeof window.isContrabandItem === "function" && window.isContrabandItem(held);
+
+      if (!holdingContraband) {
+        if (suspect.contrabandWarnedBy === securityNPC) {
+          suspect.contrabandWarnTimer = 0;
+          suspect.contrabandWarnedBy = null;
+        }
+        continue;
+      }
+
+      const dist = Math.hypot(
+        suspect.group.position.x - securityNPC.group.position.x,
+        suspect.group.position.z - securityNPC.group.position.z
+      );
+      if (dist > 16.0) continue;
+      if (typeof hasLineOfSight === "function" && !hasLineOfSight(securityNPC.group.position, suspect.group.position)) {
+        continue;
+      }
+
+      // MTF & Elite units engage immediately on seeing contraband in a Class-D's hand
+      if (MTF_STRICT_ROLES.has(securityNPC.role)) {
+        securityNPC.combatTarget = suspect;
+        securityNPC.hostile = true;
+        securityNPC.repathTimer = 0;
+        if (typeof window.npcSpeak === "function" && (securityNPC.contrabandBarkCd || 0) <= 0) {
+          securityNPC.contrabandBarkCd = 4.0;
+          window.npcSpeak(securityNPC, `Contraband spotted on ${suspect.id}! Engaging!`, "#ef4444", 3.0, true);
+        }
+        continue;
+      }
+
+      // Regular Guards give a 3.0s verbal warning first, then attack/detain if not stashed
+      securityNPC.group.rotation.y = Math.atan2(
+        suspect.group.position.x - securityNPC.group.position.x,
+        suspect.group.position.z - securityNPC.group.position.z
+      );
+
+      if (suspect.contrabandWarnedBy !== securityNPC) {
+        suspect.contrabandWarnedBy = securityNPC;
+        suspect.contrabandWarnTimer = 3.0;
+        const displayItem =
+          typeof window.getDisplayItemName === "function" ? window.getDisplayItemName(held) : held;
+        if (typeof window.npcSpeak === "function") {
+          window.npcSpeak(securityNPC, `HEY ${suspect.id}! Drop that ${displayItem} NOW!`, "#f59e0b", 3.0, true);
+        }
+        // 65% chance the Class-D panics and stashes the contraband right away; 35% chance they fight/flee
+        if (Math.random() < 0.65) {
+          suspect.recklessContraband = false;
+          window.switchNPCItem(suspect, "fists", false);
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(suspect, "Alright, alright, I put it away!", "#94a3b8", 2.2, false);
+          }
+          continue;
+        }
+      }
+
+      suspect.contrabandWarnTimer = (suspect.contrabandWarnTimer || 0) - dt;
+      if (suspect.contrabandWarnTimer <= 0) {
+        securityNPC.combatTarget = suspect;
+        securityNPC.hostile = true;
+        securityNPC.repathTimer = 0;
+        suspect.hostile = true;
+        suspect.combatTarget = securityNPC;
+        if (typeof window.npcSpeak === "function") {
+          window.npcSpeak(securityNPC, "Refused to drop contraband! Opening fire!", "#ef4444", 3.0, true);
+        }
+      }
+    }
+  }
+
+  // =========================================================
+  // 4. PER-FRAME ENGINE HOOK FOR ITEM SWITCHING & CONTRABAND
+  // =========================================================
+  function updateAllNPCItemSwitching(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (!Array.isArray(activeNPCs)) return;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isDead || npc.isSCP || npc.isZombie) continue;
+
+      if (npc.itemSwitchCooldown > 0) {
+        npc.itemSwitchCooldown = Math.max(0, npc.itemSwitchCooldown - dt);
+      }
+      if (npc.contrabandBarkCd > 0) {
+        npc.contrabandBarkCd = Math.max(0, npc.contrabandBarkCd - dt);
+      }
+
+      // Periodically pick a different item from their inventory during calm idle moments
+      npc.idleVarietyTimer = (npc.idleVarietyTimer || (4.0 + Math.random() * 8.0)) - dt;
+      if (npc.idleVarietyTimer <= 0) {
+        npc.idleVarietyTimer = 7.0 + Math.random() * 9.0;
+        const poolArr = Array.from(getNPCInventoryPool(npc));
+        if (poolArr.length > 1) {
+          npc.idleCycleItem = poolArr[Math.floor(Math.random() * poolArr.length)];
+          // 25% chance a bold Class-D holds onto their contraband even if a guard walks by
+          npc.recklessContraband = Math.random() < 0.25;
+        }
+      }
+
+      if (npc.itemSwitchCooldown <= 0) {
+        const desiredItem = evaluateBestItemForNPC(npc);
+        const currentItem = npc.heldItemName || "fists";
+
+        if (desiredItem !== currentItem) {
+          const enteringCombat = !!(npc.hostile || npc.combatTarget) && desiredItem !== "fists";
+          window.switchNPCItem(npc, desiredItem, enteringCombat && Math.random() < 0.45);
+        }
+      }
+
+      // Run Guard & MTF contraband inspection against nearby Class-D / Civilian NPCs
+      checkNPCContrabandInHand(npc, dt);
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateAllNPCItemSwitching);
+  }
+})();
