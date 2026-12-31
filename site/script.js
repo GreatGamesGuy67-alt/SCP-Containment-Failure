@@ -12361,3 +12361,457 @@ window.addEventListener("keydown", function (e) {
     window.registerEngineFrameHook(updateNPCPeerHealing);
   }
 })();
+/*=========================================================/
+/==[ FOUNDATION STAFF CPR & MEDICAL CURTAIN EVACUATION ]===/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const NON_STAFF_ROLES = new Set([
+    "classD",
+    "Class-D",
+    "civilian",
+    "CI",
+    "deltacommand"
+  ]);
+
+  function isFoundationStaff(npc) {
+    return !!npc && !npc.isDead && !npc.isSCP && !npc.isZombie && !NON_STAFF_ROLES.has(npc.role);
+  }
+
+  function isTargetClaimed(target, selfMedic) {
+    if (!target) return true;
+    if (typeof window.isTargetAlreadyClaimed === "function" && window.isTargetAlreadyClaimed(target, selfMedic)) {
+      return true;
+    }
+    if (target.evacuated || target.beingTransported) return true;
+    if (target.claimedByMedic && target.claimedByMedic !== selfMedic) {
+      if (!target.claimedByMedic.isDead && target.claimedByMedic.medicTask) return true;
+      target.claimedByMedic = null;
+    }
+    if (Array.isArray(activeNPCs)) {
+      for (let i = 0; i < activeNPCs.length; i++) {
+        const other = activeNPCs[i];
+        if (!other || other === selfMedic || other.isDead) continue;
+        if (other.medicTask && other.medicTask.corpse === target) return true;
+        if (other.healAllyTask && other.healAllyTask.patient === target) return true;
+      }
+    }
+    return false;
+  }
+
+  // =========================================================
+  // 1. DROP-OFF LOCATIONS BY SECTOR
+  // =========================================================
+  function getBodyDropOffPoint(originPos) {
+    const mapKey = typeof current_map === "string" ? current_map : "Sector2";
+
+    // In CDCZ: recessed corner alcoves between the North cell wall (Z = -18.3)
+    // and the North perimeter wall (Z = -24.0), beyond the Yellow Security Line (Z = -18.5)
+    if (mapKey === "CDCZ") {
+      const useEastCorner = originPos && originPos.x > 0;
+      return new THREE.Vector3(useEastCorner ? 9.8 : -9.8, 0, -21.2);
+    }
+
+    const dropZones = {
+      Sector1: new THREE.Vector3(-44.0, 0, -16.0),   // Sector 1 Anomaly Research / Med Lab
+      Sector2: new THREE.Vector3(-29.0, 0, 34.0),    // Sector 2 Breach Shelter / Triage Room
+      Sector3: new THREE.Vector3(0.0, 0, 0.0),
+      Sector4: new THREE.Vector3(0.0, 0, 0.0),
+      elevator: new THREE.Vector3(0.0, 0, 0.0),
+      outside: new THREE.Vector3(0.0, 0, 0.0),
+      outside_earth: new THREE.Vector3(0.0, 0, 0.0)
+    };
+    return (dropZones[mapKey] || new THREE.Vector3(0, 0, 0)).clone();
+  }
+
+  // =========================================================
+  // 2. 3D TEMPORARY MEDICAL PRIVACY CURTAIN BUILDER
+  // =========================================================
+  function createMedicalCurtainMesh() {
+    const group = new THREE.Group();
+
+    const poleMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.9,
+      roughness: 0.2
+    });
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      metalness: 0.7,
+      roughness: 0.4
+    });
+    const curtainMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.18,
+      roughness: 0.75,
+      side: THREE.DoubleSide
+    });
+    const crossMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      side: THREE.DoubleSide
+    });
+
+    const w = 1.65;
+    const d = 1.65;
+    const h = 1.85;
+    const hw = w / 2;
+    const hd = d / 2;
+
+    // 4 Corner Steel Posts + Weighted Bases
+    [
+      [-hw, -hd],
+      [hw, -hd],
+      [-hw, hd],
+      [hw, hd]
+    ].forEach(([px, pz]) => {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.05, 14), baseMat);
+      base.position.set(px, 0.025, pz);
+      group.add(base);
+
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, h, 12), poleMat);
+      pole.position.set(px, h / 2, pz);
+      group.add(pole);
+    });
+
+    // Top Perimeter Curtain Rails
+    const railN = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, w, 10), poleMat);
+    railN.rotation.z = Math.PI / 2;
+    railN.position.set(0, h - 0.04, -hd);
+    const railS = railN.clone();
+    railS.position.z = hd;
+
+    const railW = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, d, 10), poleMat);
+    railW.rotation.x = Math.PI / 2;
+    railW.position.set(-hw, h - 0.04, 0);
+    const railE = railW.clone();
+    railE.position.x = hw;
+
+    group.add(railN, railS, railW, railE);
+
+    // 4 Privacy Curtain Panels + White Medical Cross Emblem on Front/Back
+    const panelH = h - 0.22;
+    const panelY = 0.14 + panelH / 2;
+
+    const panelN = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.06, panelH), curtainMat);
+    panelN.position.set(0, panelY, -hd);
+
+    const panelS = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.06, panelH), curtainMat);
+    panelS.position.set(0, panelY, hd);
+
+    const panelW = new THREE.Mesh(new THREE.PlaneGeometry(d - 0.06, panelH), curtainMat);
+    panelW.rotation.y = Math.PI / 2;
+    panelW.position.set(-hw, panelY, 0);
+
+    const panelE = new THREE.Mesh(new THREE.PlaneGeometry(d - 0.06, panelH), curtainMat);
+    panelE.rotation.y = Math.PI / 2;
+    panelE.position.set(hw, panelY, 0);
+
+    group.add(panelN, panelS, panelW, panelE);
+
+    // Medical Cross on North & South outer panels
+    [-hd - 0.01, hd + 0.01].forEach((cz) => {
+      const vBar = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.42), crossMat);
+      vBar.position.set(0, panelY + 0.1, cz);
+      const hBar = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.12), crossMat);
+      hBar.position.set(0, panelY + 0.1, cz);
+      group.add(vBar, hBar);
+    });
+
+    group.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    return group;
+  }
+
+  // =========================================================
+  // 3. CLEANUP & REGISTRY SYNC HELPERS
+  // =========================================================
+  function clearMedicTask(npc) {
+    if (!npc) return;
+    if (npc.medicTask && npc.medicTask.corpse) {
+      const c = npc.medicTask.corpse;
+      if (c.claimedByMedic === npc) {
+        c.claimedByMedic = null;
+        c.beingTransported = false;
+      }
+      if (c.curtainMesh && c.curtainMesh.parent) {
+        c.curtainMesh.parent.remove(c.curtainMesh);
+      }
+      c.curtainMesh = null;
+    }
+
+    npc.medicTask = null;
+    if (npc.group && !npc.isDead && !npc.isCrouching) {
+      npc.group.scale.y = 1.0;
+    }
+    if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg && !npc.isDead && !npc.isSitting) {
+      npc.rig.leftLeg.hip.rotation.x = 0;
+      npc.rig.rightLeg.hip.rotation.x = 0;
+    }
+    if (npc.rig && npc.rig.leftArm && npc.rig.rightArm && !npc.isDead) {
+      npc.rig.leftArm.shoulder.rotation.x = 0;
+      npc.rig.rightArm.shoulder.rotation.x = 0;
+    }
+  }
+
+  function updateDeadNPCRegistryPosition(corpse) {
+    if (!corpse || !corpse.id || !window.deadNPCRegistry) return;
+    const mapName = typeof current_map === "string" ? current_map : "global";
+    const key = `${mapName}::${String(corpse.id).trim()}`;
+    const existing = window.deadNPCRegistry.get(key);
+    if (existing && corpse.group) {
+      existing.x = corpse.group.position.x;
+      existing.z = corpse.group.position.z;
+    }
+  }
+
+  function findUnclaimedCorpseForStaff(staffNPC) {
+    if (!Array.isArray(activeNPCs) || !staffNPC.group) return null;
+    if (staffNPC.medicTask || staffNPC.healAllyTask) return null;
+
+    let bestCorpse = null;
+    let bestDist = Infinity;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const cand = activeNPCs[i];
+      if (!cand || !cand.isDead || cand.isSCP || cand.isZombie) continue;
+      if (isTargetClaimed(cand, staffNPC)) continue;
+
+      const dist = Math.hypot(
+        cand.group.position.x - staffNPC.group.position.x,
+        cand.group.position.z - staffNPC.group.position.z
+      );
+
+      // Trigger if really close (<= 3.0 units) OR within visible eye range (<= 16.0 units with LOS)
+      const reallyClose = dist <= 3.0;
+      const inEyeRange =
+        dist <= 16.0 &&
+        typeof hasLineOfSight === "function" &&
+        hasLineOfSight(staffNPC.group.position, cand.group.position);
+
+      if ((reallyClose || inEyeRange) && dist < bestDist) {
+        bestDist = dist;
+        bestCorpse = cand;
+      }
+    }
+
+    return bestCorpse;
+  }
+
+  // =========================================================
+  // 4. PER-FRAME CPR & TEMPORARY CURTAIN TELEPORT LOOP
+  // =========================================================
+  let scanCorpsesTimer = 0;
+
+  function updateStaffCPRAndCurtainEvac(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (!Array.isArray(activeNPCs)) return;
+
+    scanCorpsesTimer += dt;
+    const shouldScanNew = scanCorpsesTimer >= 0.45;
+    if (shouldScanNew) scanCorpsesTimer = 0;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc) continue;
+
+      // Cancel active medic duty if NPC dies, enters combat, or panics
+      if (npc.medicTask) {
+        if (npc.isDead || npc.hostile || npc.isScared || npc.isHandsUp || npc.isDetained) {
+          clearMedicTask(npc);
+          continue;
+        }
+      }
+
+      if (!isFoundationStaff(npc)) continue;
+      if (npc.hostile || npc.isScared || npc.isHandsUp || npc.isDetained || npc.healAllyTask) continue;
+
+      // 1. Scan for nearby or visible unclaimed corpses
+      if (!npc.medicTask && shouldScanNew) {
+        const corpse = findUnclaimedCorpseForStaff(npc);
+        if (corpse && !isTargetClaimed(corpse, npc)) {
+          if (npc.isSitting && typeof window.standNPCUp === "function") {
+            window.standNPCUp(npc);
+          }
+          if (npc.isConversing) {
+            npc.isConversing = false;
+            npc.conversationPartner = null;
+          }
+
+          corpse.claimedByMedic = npc;
+          npc.medicTask = {
+            phase: "run_to_body",
+            corpse: corpse,
+            cprDuration: 5.0 + Math.random() * 3.0, // 5 to 8 seconds of CPR
+            cprElapsed: 0,
+            curtainTimer: 2.8,
+            dropOff: getBodyDropOffPoint(corpse.group ? corpse.group.position : npc.group.position)
+          };
+
+          if (typeof window.switchNPCItem === "function") {
+            window.switchNPCItem(npc, "fists", false);
+          }
+
+          if (typeof window.npcSpeak === "function") {
+            const callout =
+              corpse.role === "classD"
+                ? "Inmate down! Checking pulse!"
+                : "Man down! Hold on, I'm coming!";
+            window.npcSpeak(npc, callout, "#38bdf8", 3.2, true);
+          }
+        }
+      }
+
+      const task = npc.medicTask;
+      if (!task) continue;
+      const corpse = task.corpse;
+      if (!corpse || !corpse.group || (corpse.claimedByMedic && corpse.claimedByMedic !== npc)) {
+        clearMedicTask(npc);
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // PHASE A: SPRINT TO THE BODY
+      // -------------------------------------------------------
+      if (task.phase === "run_to_body") {
+        const dx = corpse.group.position.x - npc.group.position.x;
+        const dz = corpse.group.position.z - npc.group.position.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (dist > 1.25) {
+          if ((!npc.path || npc.path.length === 0) && typeof findAStarPath === "function") {
+            npc.path = findAStarPath(npc.group.position, corpse.group.position);
+            npc.pathIndex = 0;
+          }
+          const sprintExtra = 2.1 * dt;
+          if (npc.path && npc.pathIndex < npc.path.length) {
+            const wp = npc.path[npc.pathIndex];
+            const wx = wp.x - npc.group.position.x;
+            const wz = wp.z - npc.group.position.z;
+            const wd = Math.hypot(wx, wz);
+            if (wd > 0.25) {
+              npc.group.position.x += (wx / wd) * sprintExtra;
+              npc.group.position.z += (wz / wd) * sprintExtra;
+            }
+          }
+        } else {
+          npc.path = [];
+          npc.pathIndex = 0;
+          npc.group.rotation.y = Math.atan2(dx, dz);
+          task.phase = "performing_cpr";
+          task.cprElapsed = 0;
+
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(npc, "No pulse—starting chest compressions!", "#f59e0b", 3.5, true);
+          }
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // PHASE B: KNEELING CPR CHEST COMPRESSION ANIMATION (5–8s)
+      // -------------------------------------------------------
+      if (task.phase === "performing_cpr") {
+        npc.path = [];
+        task.cprElapsed += dt;
+
+        const pumpCycle = Math.sin(task.cprElapsed * 12.5);
+        npc.group.scale.y = 0.60 + pumpCycle * 0.04;
+
+        if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+          npc.rig.leftLeg.hip.rotation.x = -0.85;
+          npc.rig.rightLeg.hip.rotation.x = -0.85;
+        }
+        if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+          const armPump = -1.15 + pumpCycle * 0.24;
+          npc.rig.leftArm.shoulder.rotation.x = armPump;
+          npc.rig.rightArm.shoulder.rotation.x = armPump;
+        }
+
+        if (!task.midCprBark && task.cprElapsed >= task.cprDuration * 0.52) {
+          task.midCprBark = true;
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(npc, "Come on, stay with me! 1-2-3-4...", "#f59e0b", 3.0, false);
+          }
+        }
+
+        // After 5–8 seconds, stand up and put up the temporary medical curtain!
+        if (task.cprElapsed >= task.cprDuration) {
+          npc.group.scale.y = 1.0;
+          if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+            npc.rig.leftLeg.hip.rotation.x = 0;
+            npc.rig.rightLeg.hip.rotation.x = 0;
+          }
+          if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+            npc.rig.leftArm.shoulder.rotation.x = 0;
+            npc.rig.rightArm.shoulder.rotation.x = 0;
+          }
+
+          // Step just outside the 1.65m curtain perimeter
+          const outDx = npc.group.position.x - corpse.group.position.x;
+          const outDz = npc.group.position.z - corpse.group.position.z;
+          const outLen = Math.hypot(outDx, outDz) || 1;
+          npc.group.position.x = corpse.group.position.x + (outDx / outLen) * 1.25;
+          npc.group.position.z = corpse.group.position.z + (outDz / outLen) * 1.25;
+          npc.group.rotation.y = Math.atan2(-outDx, -outDz);
+
+          // Erect temporary 3D medical privacy curtain around the body
+          if (typeof mapContainer !== "undefined" && !corpse.curtainMesh) {
+            const curtain = createMedicalCurtainMesh();
+            curtain.position.set(corpse.group.position.x, 0, corpse.group.position.z);
+            mapContainer.add(curtain);
+            corpse.curtainMesh = curtain;
+          }
+
+          corpse.beingTransported = true;
+          task.phase = "curtain_transfer";
+          task.curtainTimer = 2.8;
+
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(npc, "They're gone... Putting up privacy curtain for transfer.", "#ef4444", 3.2, true);
+          }
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // PHASE C: PRIVACY CURTAIN UP -> TELEPORT BODY & REMOVE CURTAIN
+      // -------------------------------------------------------
+      if (task.phase === "curtain_transfer") {
+        npc.path = [];
+        task.curtainTimer -= dt;
+
+        if (task.curtainTimer <= 0) {
+          // Teleport body cleanly to the sector drop-off point (with small offset so bodies don't stack)
+          const spreadX = (Math.random() - 0.5) * 1.4;
+          const spreadZ = (Math.random() - 0.5) * 1.4;
+          corpse.group.position.set(task.dropOff.x + spreadX, 0.22, task.dropOff.z + spreadZ);
+          corpse.evacuated = true;
+          updateDeadNPCRegistryPosition(corpse);
+
+          // Remove temporary medical curtain
+          if (corpse.curtainMesh && corpse.curtainMesh.parent) {
+            corpse.curtainMesh.parent.remove(corpse.curtainMesh);
+          }
+          corpse.curtainMesh = null;
+
+          if (typeof window.npcSpeak === "function") {
+            window.npcSpeak(npc, "Body transferred. Resuming patrol.", "#38bdf8", 2.8, false);
+          }
+
+          clearMedicTask(npc);
+        }
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateStaffCPRAndCurtainEvac);
+  }
+})();
