@@ -12262,3 +12262,204 @@ window.addEventListener("keydown", function (e) {
     window.registerEngineFrameHook(updateNPCFloorScavenging);
   }
 })();
+/*=========================================================/
+/==[ SCP-008 ZOMBIE RESURRECTION & HORDE PATHFINDING ]=====/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const RESURRECT_DELAY_SEC = 4.5; // Time after death before an infected corpse rises as SCP-008-1
+
+  // =========================================================
+  // 1. REANIMATE DEAD INFECTED CORPSES INTO SCP-008-1 ZOMBIES
+  // =========================================================
+  function reanimateInfectedCorpse(npc) {
+    if (!npc || npc.isZombie || npc.isSCP) return;
+
+    // Remove any active medical curtain or medic claim before rising
+    if (npc.curtainMesh && npc.curtainMesh.parent) {
+      npc.curtainMesh.parent.remove(npc.curtainMesh);
+    }
+    npc.curtainMesh = null;
+    npc.claimedByMedic = null;
+    npc.beingTransported = false;
+    npc.evacuated = false;
+
+    // Remove from deadNPCRegistry so they stay an active zombie instead of a static corpse
+    if (npc.id && window.deadNPCRegistry) {
+      const mapName = typeof current_map === "string" ? current_map : "global";
+      window.deadNPCRegistry.delete(`${mapName}::${String(npc.id).trim()}`);
+    }
+
+    // Stand the corpse back up
+    npc.isDead = false;
+    npc.isZombie = true;
+    npc.infected008 = true;
+    npc.hostile = true;
+    npc.stealthPacified = false;
+    npc.objective = "infect_targets";
+    npc.health = 135;
+    npc.maxHealth = 135;
+    npc.zombieAttackCooldown = 0.5;
+    npc.path = [];
+    npc.pathIndex = 0;
+
+    if (npc.group) {
+      npc.group.rotation.z = 0;
+      npc.group.position.y = 0;
+      npc.group.scale.y = 1.0;
+
+      // Tint skin necrotic green & eyes glowing red
+      npc.group.traverse((obj) => {
+        if (obj.isMesh && obj.material && obj.material.color) {
+          const hex = obj.material.color.getHex();
+          if (hex === 0xf1c27d) {
+            obj.material = obj.material.clone();
+            obj.material.color.setHex(0x65a30d);
+            obj.material.roughness = 0.85;
+          }
+          if (
+            hex === 0x0f172a &&
+            obj.geometry &&
+            obj.geometry.parameters &&
+            obj.geometry.parameters.width < 0.06
+          ) {
+            obj.material = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+          }
+        }
+      });
+    }
+
+    if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+      npc.rig.leftArm.shoulder.rotation.x = -Math.PI * 0.48;
+      npc.rig.rightArm.shoulder.rotation.x = -Math.PI * 0.48;
+    }
+
+    if (typeof window.showStatusToast === "function") {
+      window.showStatusToast(`☣️ ${npc.id} rose back up as an SCP-008-1 zombie!`, "#dc2626");
+    }
+  }
+
+  // =========================================================
+  // 2. TRACK ZOMBIE KILLS & BITES SO VICTIMS ALWAYS REANIMATE
+  // =========================================================
+  if (typeof window.damageNPC === "function") {
+    const prevDamageNPC = window.damageNPC;
+    window.damageNPC = function (victim, amount, attacker = "player", options = {}) {
+      const attackerIs008 =
+        attacker &&
+        typeof attacker === "object" &&
+        (attacker.isZombie || attacker.scpType === "scp008");
+
+      if (attackerIs008 && victim && !victim.isSCP && !victim.isZombie) {
+        victim.bittenBy008 = true;
+        // 35% chance per zombie strike to infect directly (in addition to base 15%)
+        if (Math.random() < 0.35) {
+          victim.infected008 = true;
+          victim.infectionTimer = victim.infectionTimer || 5.0;
+        }
+      }
+
+      const wasAlive = victim && !victim.isDead;
+      const killed = prevDamageNPC.apply(this, arguments);
+
+      // If victim died while infected or killed by a zombie bite, queue resurrection!
+      if (wasAlive && victim && victim.isDead && (victim.infected008 || victim.bittenBy008 || attackerIs008)) {
+        victim.infected008 = true;
+        victim.pendingZombieRiseTimer = RESURRECT_DELAY_SEC;
+      }
+
+      return killed;
+    };
+  }
+
+  // =========================================================
+  // 3. PER-FRAME RESURRECTION & HORDE A* PATHFINDING LOOP
+  // =========================================================
+  function updateZombieResurrectionAndHorde(dt) {
+    if (!Array.isArray(activeNPCs)) return;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isSCP) continue;
+
+      // A. Dead infected/bitten corpses count down and rise back up as zombies
+      if (npc.isDead && (npc.infected008 || npc.bittenBy008) && !npc.isZombie) {
+        if (typeof npc.pendingZombieRiseTimer !== "number") {
+          npc.pendingZombieRiseTimer = RESURRECT_DELAY_SEC;
+        }
+        npc.pendingZombieRiseTimer -= dt;
+        if (npc.pendingZombieRiseTimer <= 0) {
+          reanimateInfectedCorpse(npc);
+        }
+        continue;
+      }
+
+      // B. Ensure every active SCP-008 zombie continuously A*-pathfinds to the nearest human
+      if (!npc.isZombie || npc.isDead) continue;
+
+      npc.zombieRepathCd = Math.max(0, (npc.zombieRepathCd || 0) - dt);
+      npc.zombieAttackCooldown = Math.max(0, (npc.zombieAttackCooldown || 0) - dt);
+
+      const playerAlive = typeof isDead === "undefined" || !isDead;
+      const distToPlayer =
+        playerAlive && typeof Player_X !== "undefined"
+          ? Math.hypot(Player_X - npc.group.position.x, Player_Z - npc.group.position.z)
+          : 9999;
+
+      // Scan up to 34m for the closest living human NPC
+      let bestHuman = null;
+      let bestHumanDist = 34.0;
+      for (let j = 0; j < activeNPCs.length; j++) {
+        const cand = activeNPCs[j];
+        if (!cand || cand === npc || cand.isDead || cand.isZombie || cand.isSCP) continue;
+        const d = Math.hypot(
+          cand.group.position.x - npc.group.position.x,
+          cand.group.position.z - npc.group.position.z
+        );
+        if (d < bestHumanDist) {
+          bestHumanDist = d;
+          bestHuman = cand;
+        }
+      }
+
+      const targetPos =
+        bestHuman && bestHumanDist < distToPlayer
+          ? bestHuman.group.position
+          : playerAlive && distToPlayer <= 34.0
+            ? new THREE.Vector3(Player_X, 0, Player_Z)
+            : null;
+
+      if (targetPos) {
+        const distToTarget = Math.hypot(
+          targetPos.x - npc.group.position.x,
+          targetPos.z - npc.group.position.z
+        );
+
+        // Refresh A* path every 0.45s so zombies actively chase humans around corners
+        if (distToTarget > 1.45 && npc.zombieRepathCd <= 0 && typeof findAStarPath === "function") {
+          npc.zombieRepathCd = 0.45;
+          npc.path = findAStarPath(npc.group.position, targetPos);
+          npc.pathIndex = 0;
+        }
+
+        // Bite/scratch human NPC target when in melee range (1.85m)
+        if (bestHuman && bestHumanDist <= 1.85 && npc.zombieAttackCooldown <= 0) {
+          npc.zombieAttackCooldown = 1.5;
+          bestHuman.bittenBy008 = true;
+          if (Math.random() < 0.35) {
+            bestHuman.infected008 = true;
+            bestHuman.infectionTimer = bestHuman.infectionTimer || 5.0;
+          }
+          if (typeof window.damageNPC === "function") {
+            window.damageNPC(bestHuman, 22, npc, { cause: "SCP-008-1 bite" });
+          }
+        }
+      }
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateZombieResurrectionAndHorde);
+  }
+})();
