@@ -9320,3 +9320,765 @@ window.addEventListener("keydown", function (e) {
     window.registerEngineFrameHook(updateCombatFrame);
   }
 })();
+/*=========================================================/
+/==[ NPC SITTING, CROUCHING, DETAINMENT & HELD ITEMS ]=====/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const SEAT_PROPS = new Map(); // mapName -> array of { x, y, z, yaw, occupiedBy }
+  let lastSeatScanMap = "";
+
+  const SECURITY_ROLES = new Set([
+    "guard",
+    "MTF",
+    "epsillion11",
+    "NU-7",
+    "aplha1",
+    "beta7",
+    "GOC"
+  ]);
+
+  // =========================================================
+  // 1. 3D HELD ITEM ATTACHMENT & ROLE LOADOUT VISUALS
+  // =========================================================
+  window.equipNPCItem = function (npc, itemName) {
+    if (!npc || !npc.rig || !npc.rig.rightArm || !npc.rig.rightArm.handMesh) return;
+
+    // Remove previous held 3D mesh
+    if (npc.heldItemMesh && npc.heldItemMesh.parent) {
+      npc.heldItemMesh.parent.remove(npc.heldItemMesh);
+    }
+    npc.heldItemMesh = null;
+    npc.heldItemName = itemName || null;
+
+    if (!itemName || itemName === "fists") return;
+
+    const builder =
+      typeof window.createItemMesh === "function"
+        ? window.createItemMesh
+        : typeof createItemMesh === "function"
+          ? createItemMesh
+          : null;
+    if (!builder) return;
+
+    const mesh = builder(itemName);
+    mesh.scale.setScalar(0.92);
+
+    // Orient weapons, cards, mops, and consumables naturally in the NPC's right hand
+    if (itemName === "glock16" || itemName === "deagle" || itemName === "P90") {
+      mesh.rotation.set(Math.PI / 2, 0, 0);
+      mesh.position.set(0, -0.04, 0.08);
+    } else if (itemName === "mop" || itemName === "axe") {
+      mesh.rotation.set(Math.PI * 0.42, 0, 0);
+      mesh.position.set(0, -0.04, 0.14);
+    } else if (itemName.includes("card") || itemName === "OmniCard") {
+      mesh.rotation.set(Math.PI / 2, 0, 0);
+      mesh.position.set(0, -0.05, 0.07);
+    } else {
+      mesh.position.set(0, -0.06, 0.05);
+    }
+
+    npc.rig.rightArm.handMesh.add(mesh);
+    npc.heldItemMesh = mesh;
+  };
+
+  function assignInitialHeldItem(npc) {
+    if (!npc || npc.isSCP || npc.isZombie || npc.heldItemName) return;
+    const loot = Array.isArray(npc.loot) ? npc.loot : [];
+
+    // Prioritize primary weapon or role tool
+    const preferredOrder = [
+      "P90",
+      "deagle",
+      "glock16",
+      "axe",
+      "level5card",
+      "level4card",
+      "level3card",
+      "level2card",
+      "medkit",
+      "eye_drops",
+      "vial",
+      "mop",
+      "water",
+      "pizza"
+    ];
+
+    for (let i = 0; i < preferredOrder.length; i++) {
+      if (loot.includes(preferredOrder[i])) {
+        window.equipNPCItem(npc, preferredOrder[i]);
+        return;
+      }
+    }
+
+    // Fallback defaults by role
+    if (npc.role === "scientest") window.equipNPCItem(npc, "level2card");
+    else if (npc.role === "guard") window.equipNPCItem(npc, "glock16");
+    else if (["MTF", "epsillion11", "NU-7", "aplha1", "beta7", "GOC"].includes(npc.role)) {
+      window.equipNPCItem(npc, "P90");
+    } else if (npc.role === "classD" && Math.random() < 0.45) {
+      window.equipNPCItem(npc, Math.random() < 0.5 ? "mop" : "water");
+    }
+  }
+
+  // =========================================================
+  // 2. CHAIR, SOFA & BENCH SCANNER + NPC SITTING POSE
+  // =========================================================
+  function scanMapSeats() {
+    const mapKey = typeof current_map === "string" ? current_map : "default";
+    if (lastSeatScanMap === mapKey && SEAT_PROPS.has(mapKey)) return SEAT_PROPS.get(mapKey);
+    if (typeof mapContainer === "undefined" || !mapContainer) return [];
+
+    lastSeatScanMap = mapKey;
+    const seats = [];
+    const box = new THREE.Box3();
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+
+    mapContainer.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry) return;
+      box.setFromObject(obj);
+      box.getSize(size);
+      box.getCenter(center);
+
+      // Detect seat cushions / benches (seat top between 0.38m and 0.62m off floor)
+      if (box.max.y >= 0.38 && box.max.y <= 0.62 && box.min.y <= 0.35) {
+        const isChair = size.x >= 0.42 && size.x <= 0.95 && size.z >= 0.42 && size.z <= 0.95;
+        const isBenchOrSofa =
+          (size.x >= 1.4 && size.x <= 5.0 && size.z >= 0.48 && size.z <= 1.25) ||
+          (size.z >= 1.4 && size.z <= 5.0 && size.x >= 0.48 && size.x <= 1.25);
+
+        if (isChair) {
+          seats.push({
+            x: center.x,
+            y: box.max.y,
+            z: center.z,
+            yaw: null,
+            occupiedBy: null
+          });
+        } else if (isBenchOrSofa) {
+          if (size.x > size.z) {
+            [-size.x * 0.25, size.x * 0.25].forEach((ox) => {
+              seats.push({ x: center.x + ox, y: box.max.y, z: center.z, yaw: null, occupiedBy: null });
+            });
+          } else {
+            [-size.z * 0.25, size.z * 0.25].forEach((oz) => {
+              seats.push({ x: center.x, y: box.max.y, z: center.z + oz, yaw: null, occupiedBy: null });
+            });
+          }
+        }
+      }
+    });
+
+    SEAT_PROPS.set(mapKey, seats);
+    return seats;
+  }
+
+  window.sitNPCOnSeat = function (npc, seat, durationSec = 11.0) {
+    if (!npc || !seat || npc.isDead || npc.isSCP || npc.isZombie || npc.hostile || npc.isCrouching || npc.isHandsUp || npc.isDetained) return false;
+    if (seat.occupiedBy && seat.occupiedBy !== npc) return false;
+
+    seat.occupiedBy = npc;
+    npc.currentSeat = seat;
+    npc.isSitting = true;
+    npc.sitTimer = durationSec;
+    npc.path = [];
+    npc.pathIndex = 0;
+
+    npc.group.position.set(seat.x, Math.max(-0.34, seat.y - 0.77), seat.z);
+    if (typeof seat.yaw === "number") {
+      npc.group.rotation.y = seat.yaw;
+    }
+
+    if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+      npc.rig.leftLeg.hip.rotation.x = -Math.PI * 0.48;
+      npc.rig.rightLeg.hip.rotation.x = -Math.PI * 0.48;
+    }
+    return true;
+  };
+
+  window.standNPCUp = function (npc) {
+    if (!npc || !npc.isSitting) return;
+    if (npc.currentSeat && npc.currentSeat.occupiedBy === npc) {
+      npc.currentSeat.occupiedBy = null;
+    }
+    npc.currentSeat = null;
+    npc.isSitting = false;
+    npc.sitTimer = 0;
+    npc.sitCooldown = 14.0;
+
+    if (!npc.isDead && npc.group) {
+      npc.group.position.y = 0;
+      npc.group.position.x += Math.sin(npc.group.rotation.y) * 0.45;
+      npc.group.position.z += Math.cos(npc.group.rotation.y) * 0.45;
+    }
+    if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+      npc.rig.leftLeg.hip.rotation.x = 0;
+      npc.rig.rightLeg.hip.rotation.x = 0;
+    }
+  };
+
+  // =========================================================
+  // 3. NPC CROUCHING, STAMINA SPRINTING & HANDS-UP DETAINMENT
+  // =========================================================
+  window.setNPCCrouch = function (npc, crouchState) {
+    if (!npc || npc.isDead || npc.isSCP || npc.isZombie) return;
+    if (crouchState && npc.isSitting) window.standNPCUp(npc);
+
+    npc.isCrouching = !!crouchState;
+    if (!npc.group) return;
+
+    if (npc.isCrouching) {
+      npc.group.scale.y = 0.62;
+      if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+        npc.rig.leftLeg.hip.rotation.x = -0.55;
+        npc.rig.rightLeg.hip.rotation.x = -0.55;
+      }
+    } else {
+      npc.group.scale.y = 1.0;
+      if (!npc.isSitting && npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+        npc.rig.leftLeg.hip.rotation.x = 0;
+        npc.rig.rightLeg.hip.rotation.x = 0;
+      }
+    }
+  };
+
+  function ensureNPCCuffs(npc, visible) {
+    if (!npc || !npc.group) return;
+    if (!npc.cuffMeshGroup) {
+      const g = new THREE.Group();
+      const steelMat = new THREE.MeshStandardMaterial({
+        color: 0xd1d5db,
+        metalness: 0.9,
+        roughness: 0.25
+      });
+      const cuffL = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.013, 8, 18), steelMat);
+      cuffL.position.set(-0.13, 1.02, 0.24);
+      cuffL.rotation.x = Math.PI / 2;
+
+      const cuffR = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.013, 8, 18), steelMat);
+      cuffR.position.set(0.13, 1.02, 0.24);
+      cuffR.rotation.x = Math.PI / 2;
+
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.20, 8), steelMat);
+      chain.rotation.z = Math.PI / 2;
+      chain.position.set(0, 1.02, 0.24);
+
+      g.add(cuffL, cuffR, chain);
+      npc.group.add(g);
+      npc.cuffMeshGroup = g;
+    }
+    npc.cuffMeshGroup.visible = !!visible;
+  }
+
+  window.setNPCHandsUp = function (npc, active) {
+    if (!npc || npc.isDead || npc.isSCP || npc.isZombie) return;
+    if (active && npc.isSitting) window.standNPCUp(npc);
+    if (active && npc.isCrouching) window.setNPCCrouch(npc, false);
+
+    npc.isHandsUp = !!active;
+    if (npc.isHandsUp) {
+      npc.hostile = false;
+      npc.isScared = false;
+      npc.path = [];
+      npc.pathIndex = 0;
+    }
+  };
+
+  window.detainNPC = function (suspect, officer) {
+    if (!suspect || suspect.isDead || suspect.isDetained) return;
+    if (suspect.isSitting) window.standNPCUp(suspect);
+    if (suspect.isCrouching) window.setNPCCrouch(suspect, false);
+
+    suspect.isHandsUp = false;
+    suspect.isDetained = true;
+    suspect.hostile = false;
+    suspect.isScared = false;
+    suspect.combatTarget = null;
+    suspect.detainedBy = officer || null;
+    suspect.detainEscortTimer = 7.0;
+    suspect.path = [];
+    suspect.pathIndex = 0;
+
+    // Confiscate contraband from suspect's loot & unequip held weapon
+    if (Array.isArray(suspect.loot) && typeof isContrabandItem === "function") {
+      suspect.loot = suspect.loot.filter((it) => !isContrabandItem(it));
+    }
+    if (suspect.heldItemName && typeof isContrabandItem === "function" && isContrabandItem(suspect.heldItemName)) {
+      window.equipNPCItem(suspect, null);
+    }
+
+    ensureNPCCuffs(suspect, true);
+
+    if (typeof window.npcSpeak === "function") {
+      window.npcSpeak(suspect, "Alright, I surrender! Don't shoot!", "#fde68a", 3.2, true);
+      if (officer) {
+        window.npcSpeak(officer, "Master cuffs secured. Move along!", "#38bdf8", 3.2, true);
+      }
+    }
+  };
+
+  window.releaseDetainedNPC = function (suspect) {
+    if (!suspect) return;
+    suspect.isDetained = false;
+    suspect.isHandsUp = false;
+    suspect.detainedBy = null;
+    suspect.detainEscortTimer = 0;
+    ensureNPCCuffs(suspect, false);
+  };
+
+  // =========================================================
+  // 4. CLASS-D ATTACKING GUARDS -> IMMEDIATE GUARD RESPONSE
+  // =========================================================
+  if (typeof window.damageNPC === "function") {
+    const prevDamageNPC = window.damageNPC;
+    window.damageNPC = function (victim, amount, attacker = "player", options = {}) {
+      const result = prevDamageNPC.apply(this, arguments);
+
+      const attackerNPC = attacker && typeof attacker === "object" && !attacker.isPlayer ? attacker : null;
+      if (attackerNPC && victim && !victim.isDead) {
+        // If a Class-D NPC attacks a Guard or MTF, all nearby Guards/MTF immediately target that Class-D!
+        if (attackerNPC.role === "classD" && SECURITY_ROLES.has(victim.role)) {
+          victim.combatTarget = attackerNPC;
+          victim.hostile = true;
+          victim.repathTimer = 0;
+
+          if (Array.isArray(activeNPCs) && victim.group) {
+            for (let i = 0; i < activeNPCs.length; i++) {
+              const g = activeNPCs[i];
+              if (!g || g.isDead || g.isZombie || g.isSCP || !SECURITY_ROLES.has(g.role)) continue;
+              const d = Math.hypot(
+                g.group.position.x - victim.group.position.x,
+                g.group.position.z - victim.group.position.z
+              );
+              if (d <= 24.0 && typeof hasLineOfSight === "function" && hasLineOfSight(g.group.position, victim.group.position)) {
+                g.combatTarget = attackerNPC;
+                g.hostile = true;
+                g.repathTimer = 0;
+              }
+            }
+          }
+        }
+
+        // Unarmed NPCs (Scientists / Class-D) get scared and sprint away when hit!
+        if (!SECURITY_ROLES.has(victim.role) && !victim.isSCP && !victim.isZombie && !victim.isDetained) {
+          victim.isScared = true;
+          victim.scaredTimer = 7.0;
+          victim.scaredFromPos = attackerNPC.group ? attackerNPC.group.position.clone() : null;
+        }
+      }
+
+      return result;
+    };
+  }
+
+  // =========================================================
+  // 5. AUTONOMOUS NPC ITEM USAGE (MEDKITS, DRINKS, SCP-500, CARDS)
+  // =========================================================
+  function consumeFromNPCLoot(npc, itemName) {
+    if (!Array.isArray(npc.loot)) return false;
+    const idx = npc.loot.indexOf(itemName);
+    if (idx !== -1) {
+      npc.loot.splice(idx, 1);
+      return true;
+    }
+    return false;
+  }
+
+  function tryNPCUseOwnedItems(npc, dt) {
+    if (!npc || npc.isDead || npc.isSCP || npc.isZombie || npc.isDetained || npc.isHandsUp) return;
+    npc.itemUseCooldown = Math.max(0, (npc.itemUseCooldown || 0) - dt);
+    if (npc.itemUseCooldown > 0) return;
+
+    const loot = Array.isArray(npc.loot) ? npc.loot : [];
+
+    // 1. Cure SCP-008 infection immediately if carrying SCP-500 / SCP-500-1
+    if ((npc.infected008 || npc.isZombie) && (loot.includes("scp-500") || loot.includes("scp-500-1"))) {
+      const cure = loot.includes("scp-500") ? "scp-500" : "scp-500-1";
+      window.equipNPCItem(npc, cure);
+      consumeFromNPCLoot(npc, cure);
+      npc.infected008 = false;
+      npc.infectionTimer = 0;
+      npc.health = npc.maxHealth || 100;
+      npc.itemUseCooldown = 4.0;
+      if (typeof window.npcSpeak === "function") {
+        window.npcSpeak(npc, "*Swallowed SCP-500—infection neutralized!*", "#a855f7", 3.5, true);
+      }
+      setTimeout(() => assignInitialHeldItem(npc), 1500);
+      return;
+    }
+
+    // 2. Heal with Medkit or Bandage when injured (health < 65)
+    if (npc.health < 65) {
+      if (loot.includes("medkit")) {
+        window.equipNPCItem(npc, "medkit");
+        consumeFromNPCLoot(npc, "medkit");
+        npc.health = Math.min(npc.maxHealth || 100, npc.health + 65);
+        npc.itemUseCooldown = 5.0;
+        if (typeof window.npcSpeak === "function") {
+          window.npcSpeak(npc, "Patching up with a medkit!", "#22c55e", 3.0, true);
+        }
+        setTimeout(() => assignInitialHeldItem(npc), 1800);
+        return;
+      }
+      if (loot.includes("bandage")) {
+        window.equipNPCItem(npc, "bandage");
+        consumeFromNPCLoot(npc, "bandage");
+        npc.health = Math.min(npc.maxHealth || 100, npc.health + 30);
+        npc.itemUseCooldown = 4.5;
+        if (typeof window.npcSpeak === "function") {
+          window.npcSpeak(npc, "Wrapping wounds with a bandage.", "#22c55e", 3.0, true);
+        }
+        setTimeout(() => assignInitialHeldItem(npc), 1600);
+        return;
+      }
+    }
+
+    // 3. Drink SCP-207 for stamina & speed boost when chasing or fleeing
+    if ((npc.hostile || npc.isScared) && loot.includes("scp-207") && !npc.has207Boost) {
+      window.equipNPCItem(npc, "scp-207");
+      consumeFromNPCLoot(npc, "scp-207");
+      npc.has207Boost = true;
+      npc.stamina = 100;
+      npc.health = Math.min(npc.maxHealth || 100, npc.health + 15);
+      npc.itemUseCooldown = 6.0;
+      if (typeof window.npcSpeak === "function") {
+        window.npcSpeak(npc, "*Drinks SCP-207—adrenaline surging!*", "#ef4444", 3.2, true);
+      }
+      setTimeout(() => assignInitialHeldItem(npc), 1500);
+      return;
+    }
+
+    // 4. Casual break item usage while sitting or idle (water, pizza, MRE, coffee-beans, eye_drops)
+    if (!npc.hostile && !npc.isScared && Math.random() < dt * 0.08) {
+      const breakItems = ["water", "pizza", "MRE", "coffee-beans", "eye_drops"];
+      const found = breakItems.find((it) => loot.includes(it));
+      if (found) {
+        window.equipNPCItem(npc, found);
+        consumeFromNPCLoot(npc, found);
+        npc.health = Math.min(npc.maxHealth || 100, npc.health + 10);
+        npc.stamina = Math.min(100, (npc.stamina ?? 100) + 25);
+        npc.itemUseCooldown = 12.0;
+        const actionLine =
+          found === "eye_drops"
+            ? "*Uses eye drops before checking containment.*"
+            : found === "water"
+              ? "*Takes a sip of water.*"
+              : found === "coffee-beans"
+                ? "*Chews some roasted coffee beans.*"
+                : `*Eats ${found} on break.*`;
+        if (typeof window.npcSpeak === "function") {
+          window.npcSpeak(npc, actionLine, "#38bdf8", 3.0, false);
+        }
+        setTimeout(() => assignInitialHeldItem(npc), 2200);
+        return;
+      }
+    }
+
+    // 5. Keycard door usage: if NPC walks within 2.5m of a closed keycard blast door, swipe their card
+    if (typeof mapContainer !== "undefined" && mapContainer && Math.random() < dt * 1.5) {
+      const hasCard = loot.some((it) => it && (it.includes("card") || it === "OmniCard"));
+      if (hasCard) {
+        mapContainer.traverse((obj) => {
+          if (!obj.isMesh || typeof obj.userData?.onInteract !== "function") return;
+          const wp = new THREE.Vector3();
+          obj.getWorldPosition(wp);
+          if (Math.hypot(wp.x - npc.group.position.x, wp.z - npc.group.position.z) <= 2.4) {
+            const card = loot.find((it) => it && (it.includes("card") || it === "OmniCard"));
+            if (card && npc.heldItemName !== card) {
+              window.equipNPCItem(npc, card);
+              setTimeout(() => assignInitialHeldItem(npc), 1800);
+            }
+          }
+        });
+      }
+    }
+  }
+
+  // =========================================================
+  // 6. PER-FRAME HOOK: STAMINA SPRINTING, CROUCHING, DETAINMENT & ITEMS
+  // =========================================================
+  function updateNPCSittingCrouchingAndItems(dt) {
+    if (!Array.isArray(activeNPCs)) return;
+    const seats = scanMapSeats();
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isSCP || npc.isZombie) continue;
+
+      // Initialize NPC stamina pool
+      if (typeof npc.stamina !== "number") npc.stamina = 100;
+
+      // On death: stand up, clear cuffs, and unequip held mesh (items remain in lootable pockets—no floor drop)
+      if (npc.isDead) {
+        if (npc.isSitting) window.standNPCUp(npc);
+        if (npc.isCrouching) window.setNPCCrouch(npc, false);
+        if (npc.isDetained) window.releaseDetainedNPC(npc);
+        if (npc.heldItemName) {
+          window.equipNPCItem(npc, null);
+        }
+        continue;
+      }
+
+      // Ensure NPC is holding their 3D item when not detained
+      if (!npc.heldItemName && !npc.isDetained) {
+        assignInitialHeldItem(npc);
+      }
+
+      npc.sitCooldown = Math.max(0, (npc.sitCooldown || 0) - dt);
+      npc.crouchCooldown = Math.max(0, (npc.crouchCooldown || 0) - dt);
+
+      // -------------------------------------------------------
+      // A. HANDS-UP & DETAINMENT ESCORT STATE
+      // -------------------------------------------------------
+      if (npc.isHandsUp) {
+        npc.path = [];
+        if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+          npc.rig.leftArm.shoulder.rotation.x = Math.PI * 0.88;
+          npc.rig.rightArm.shoulder.rotation.x = Math.PI * 0.88;
+        }
+        // Check if a Guard or MTF walks up within 1.8m to apply master cuffs!
+        for (let g = 0; g < activeNPCs.length; g++) {
+          const guard = activeNPCs[g];
+          if (!guard || guard.isDead || guard.isZombie || !SECURITY_ROLES.has(guard.role)) continue;
+          const d = Math.hypot(guard.group.position.x - npc.group.position.x, guard.group.position.z - npc.group.position.z);
+          if (d <= 2.1) {
+            window.detainNPC(npc, guard);
+            break;
+          }
+        }
+        continue;
+      }
+
+      if (npc.isDetained) {
+        ensureNPCCuffs(npc, true);
+        if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+          npc.rig.leftArm.shoulder.rotation.x = -0.55;
+          npc.rig.rightArm.shoulder.rotation.x = -0.55;
+        }
+
+        const officer = npc.detainedBy;
+        if (officer && !officer.isDead && officer.group) {
+          // Walk in tow behind escorting officer
+          const followTarget = new THREE.Vector3(
+            officer.group.position.x - Math.sin(officer.group.rotation.y) * 1.1,
+            0,
+            officer.group.position.z - Math.cos(officer.group.rotation.y) * 1.1
+          );
+          const dist = Math.hypot(followTarget.x - npc.group.position.x, followTarget.z - npc.group.position.z);
+          if (dist > 0.65) {
+            const step = Math.min(dist, 2.5 * dt);
+            npc.group.position.x += ((followTarget.x - npc.group.position.x) / dist) * step;
+            npc.group.position.z += ((followTarget.z - npc.group.position.z) / dist) * step;
+            npc.group.rotation.y = Math.atan2(
+              followTarget.x - npc.group.position.x,
+              followTarget.z - npc.group.position.z
+            );
+          }
+        }
+
+        npc.detainEscortTimer = (npc.detainEscortTimer || 6.0) - dt;
+        if (npc.detainEscortTimer <= 0 || !officer || officer.isDead) {
+          window.releaseDetainedNPC(npc);
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // B. SCARED FLEEING, STAMINA SPRINTING & STEALTH CROUCHING
+      // -------------------------------------------------------
+      // Check if an unarmed NPC sees a hostile SCP, zombie, or gunfire nearby -> get scared!
+      if (!SECURITY_ROLES.has(npc.role) && !npc.isScared && Math.random() < dt * 1.5) {
+        for (let t = 0; t < activeNPCs.length; t++) {
+          const threat = activeNPCs[t];
+          if (!threat || threat === npc || threat.isDead) continue;
+          const isDanger =
+            threat.isZombie ||
+            (threat.isSCP && !["scp999", "scp131", "scp131a", "scp131b"].includes(threat.scpType) &&
+              !(threat.scpType === "scp096" && threat.rageState === "docile") &&
+              !(threat.scpType === "scp173" && threat.isContainedInCell));
+          if (!isDanger) continue;
+
+          const d = Math.hypot(threat.group.position.x - npc.group.position.x, threat.group.position.z - npc.group.position.z);
+          if (d <= 14.0 && typeof hasLineOfSight === "function" && hasLineOfSight(npc.group.position, threat.group.position)) {
+            npc.isScared = true;
+            npc.scaredTimer = 6.5;
+            npc.scaredFromPos = threat.group.position.clone();
+            break;
+          }
+        }
+      }
+
+      if (npc.isScared) {
+        if (npc.isSitting) window.standNPCUp(npc);
+        if (npc.isCrouching) window.setNPCCrouch(npc, false);
+
+        npc.scaredTimer = Math.max(0, (npc.scaredTimer || 0) - dt);
+        if (npc.scaredTimer <= 0) {
+          npc.isScared = false;
+          npc.scaredFromPos = null;
+        } else {
+          // Sprint away using stamina!
+          const canSprint = npc.stamina > 8 && !npc.isExhausted;
+          if (canSprint) {
+            npc.stamina = Math.max(0, npc.stamina - 22 * dt);
+            if (npc.stamina <= 5) npc.isExhausted = true;
+          } else {
+            npc.stamina = Math.min(100, npc.stamina + 14 * dt);
+            if (npc.stamina >= 35) npc.isExhausted = false;
+          }
+
+          const sprintBoost = canSprint ? (npc.has207Boost ? 3.8 : 2.9) : 0.4;
+          if (npc.path && npc.pathIndex < npc.path.length) {
+            const wp = npc.path[npc.pathIndex];
+            const dx = wp.x - npc.group.position.x;
+            const dz = wp.z - npc.group.position.z;
+            const d = Math.hypot(dx, dz);
+            if (d > 0.35) {
+              let nx = npc.group.position.x + (dx / d) * sprintBoost * dt;
+              let nz = npc.group.position.z + (dz / d) * sprintBoost * dt;
+              if (typeof resolveNPCCollisions === "function") {
+                const res = resolveNPCCollisions(npc, nx, nz);
+                nx = res.x;
+                nz = res.z;
+              }
+              npc.group.position.x = nx;
+              npc.group.position.z = nz;
+            }
+          } else if (npc.scaredFromPos && typeof findAStarPath === "function") {
+            const awayX = npc.group.position.x + (npc.group.position.x - npc.scaredFromPos.x) * 1.6;
+            const awayZ = npc.group.position.z + (npc.group.position.z - npc.scaredFromPos.z) * 1.6;
+            npc.path = findAStarPath(npc.group.position, new THREE.Vector3(awayX, 0, awayZ));
+            npc.pathIndex = 0;
+          }
+        }
+      } else {
+        // Recover stamina when not scared/sprinting
+        npc.stamina = Math.min(100, npc.stamina + 16 * dt);
+        if (npc.stamina >= 35) npc.isExhausted = false;
+      }
+
+      // -------------------------------------------------------
+      // C. CLASS-D HANDS-UP SURRENDER WHEN CORNERED BY ARMED GUARD
+      // -------------------------------------------------------
+      if (npc.role === "classD" && !npc.isHandsUp && !npc.isDetained && !npc.hostile && Math.random() < dt * 1.2) {
+        for (let g = 0; g < activeNPCs.length; g++) {
+          const guard = activeNPCs[g];
+          if (!guard || guard.isDead || guard.isZombie || !SECURITY_ROLES.has(guard.role)) continue;
+          if (!guard.hostile) continue;
+          const d = Math.hypot(guard.group.position.x - npc.group.position.x, guard.group.position.z - npc.group.position.z);
+          if (d <= 6.5 && typeof hasLineOfSight === "function" && hasLineOfSight(guard.group.position, npc.group.position)) {
+            window.setNPCHandsUp(npc, true);
+            guard.hostile = false;
+            guard.combatTarget = null;
+            if (typeof findAStarPath === "function") {
+              guard.path = findAStarPath(guard.group.position, npc.group.position);
+              guard.pathIndex = 0;
+            }
+            if (typeof window.npcSpeak === "function") {
+              window.npcSpeak(npc, "Hands up! I'm not resisting!", "#fde68a", 3.0, true);
+            }
+            break;
+          }
+        }
+      }
+
+      // -------------------------------------------------------
+      // D. NPC CROUCHING (STEALTH HIDING OR TAKING COVER)
+      // -------------------------------------------------------
+      if (npc.isCrouching) {
+        npc.crouchTimer = Math.max(0, (npc.crouchTimer || 0) - dt);
+        if (npc.crouchTimer <= 0 || npc.isScared || npc.isHandsUp) {
+          window.setNPCCrouch(npc, false);
+          npc.crouchCooldown = 12.0;
+        }
+      } else if (!npc.isSitting && !npc.isScared && !npc.isHandsUp && npc.crouchCooldown <= 0 && Math.random() < dt * 0.15) {
+        // Class-D crouch-sneaks when a Guard is nearby; Guards/MTF occasionally crouch-check low cover
+        if (npc.role === "classD") {
+          const nearGuard = activeNPCs.some(
+            (g) =>
+              !g.isDead &&
+              SECURITY_ROLES.has(g.role) &&
+              Math.hypot(g.group.position.x - npc.group.position.x, g.group.position.z - npc.group.position.z) <= 10.0
+          );
+          if (nearGuard) {
+            window.setNPCCrouch(npc, true);
+            npc.crouchTimer = 5.0 + Math.random() * 4.0;
+          }
+        } else if (SECURITY_ROLES.has(npc.role) && npc.hostile) {
+          window.setNPCCrouch(npc, true);
+          npc.crouchTimer = 3.0;
+        }
+      }
+
+      // -------------------------------------------------------
+      // E. SITTING ON CHAIRS, BENCHES & SOFAS
+      // -------------------------------------------------------
+      if (npc.isSitting) {
+        if (npc.hostile || npc.isFollowingPlayer || npc.timedFollowTimer > 0 || npc.isScared) {
+          window.standNPCUp(npc);
+        } else {
+          npc.sitTimer -= dt;
+          npc.path = [];
+          if (npc.rig && npc.rig.leftLeg && npc.rig.rightLeg) {
+            npc.rig.leftLeg.hip.rotation.x = -Math.PI * 0.48;
+            npc.rig.rightLeg.hip.rotation.x = -Math.PI * 0.48;
+          }
+          if (npc.sitTimer <= 0) {
+            window.standNPCUp(npc);
+          }
+        }
+      } else if (!npc.hostile && !npc.isFollowingPlayer && !npc.isCrouching && !npc.isScared && npc.sitCooldown <= 0 && (!npc.path || npc.path.length === 0)) {
+        for (let s = 0; s < seats.length; s++) {
+          const seat = seats[s];
+          if (seat.occupiedBy) continue;
+          const d = Math.hypot(seat.x - npc.group.position.x, seat.z - npc.group.position.z);
+          if (d <= 2.4 && Math.random() < dt * 0.35) {
+            window.sitNPCOnSeat(npc, seat, 9.0 + Math.random() * 6.0);
+            break;
+          }
+        }
+      }
+
+      // -------------------------------------------------------
+      // F. REALISTIC RIGHT-ARM POSE & FLOOR ITEM PICKUP
+      // -------------------------------------------------------
+      if (npc.rig && npc.rig.rightArm && npc.heldItemName && !npc.isHandsUp && !npc.isDetained) {
+        const isGun = ["glock16", "deagle", "P90"].includes(npc.heldItemName);
+        if (isGun) {
+          npc.rig.rightArm.shoulder.rotation.x = npc.hostile ? -Math.PI * 0.48 : -0.45;
+        } else if (!npc.hostile) {
+          npc.rig.rightArm.shoulder.rotation.x = -0.35;
+        }
+      }
+
+      if (!npc.isSitting && !npc.isDetained && Array.isArray(window.worldItems) && Math.random() < dt * 1.2) {
+        for (let w = window.worldItems.length - 1; w >= 0; w--) {
+          const wi = window.worldItems[w];
+          if (!wi || !wi.userData?.itemName) continue;
+          const d = Math.hypot(wi.position.x - npc.group.position.x, wi.position.z - npc.group.position.z);
+          if (d <= 1.65) {
+            const picked = wi.userData.itemName;
+            if (picked === "008stained_vial") continue;
+            npc.loot.push(picked);
+            window.equipNPCItem(npc, picked);
+            if (typeof mapContainer !== "undefined") mapContainer.remove(wi);
+            window.worldItems.splice(w, 1);
+            if (typeof window.npcSpeak === "function") {
+              window.npcSpeak(npc, `Picked up ${picked}.`, "#94a3b8", 2.5, false);
+            }
+            break;
+          }
+        }
+      }
+
+      // Run autonomous item usage logic
+      tryNPCUseOwnedItems(npc, dt);
+    }
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateNPCSittingCrouchingAndItems);
+  }
+})();
