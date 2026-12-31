@@ -1185,23 +1185,48 @@ function triggerManualBlink() {
 }
 
 function getEyeHeight() {
-  return isCrouching ? 1.05 : 1.68;
+  return isCrouching ? 0.80 : 1.68;
+}
+
+function canStandUp() {
+  if (!Array.isArray(window.mapColliders)) return true;
+  const standRadius = 0.36;
+  const baseY = typeof Player_Y !== "undefined" ? Player_Y : 0;
+  const standTopY = baseY + 1.95;
+
+  for (let i = 0; i < window.mapColliders.length; i++) {
+    const col = window.mapColliders[i];
+    if (!col || (col.position && col.position.y < -2.0)) continue;
+    const box = new THREE.Box3().setFromObject(col);
+    if (box.max.y <= baseY + 0.90 || box.min.y >= standTopY) continue;
+
+    const closestX = Math.max(box.min.x, Math.min(Player_X, box.max.x));
+    const closestZ = Math.max(box.min.z, Math.min(Player_Z, box.max.z));
+    const dx = Player_X - closestX;
+    const dz = Player_Z - closestZ;
+    if (dx * dx + dz * dz < standRadius * standRadius) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function resolvePlayerCollisions(nextX, nextZ) {
-  const radius = 0.42;
+  const radius = isCrouching ? 0.28 : 0.42;
   let rx = nextX;
   let rz = nextZ;
 
   if (!Array.isArray(window.mapColliders)) return { x: rx, z: rz };
 
+  const baseY = typeof Player_Y !== "undefined" ? Player_Y : 0;
+  const playerTopY = baseY + (isCrouching ? 0.90 : 1.95);
+
   for (let i = 0; i < window.mapColliders.length; i++) {
     const col = window.mapColliders[i];
     if (!col || (col.position && col.position.y < -2.0)) continue;
 
-       const playerTopY = (typeof Player_Y !== "undefined" ? Player_Y : 0) + (isCrouching ? 1.15 : 1.95);
     const box = new THREE.Box3().setFromObject(col);
-    if (box.max.y <= 0.08 || box.min.y >= playerTopY) continue;
+    if (box.max.y <= baseY + 0.08 || box.min.y >= playerTopY) continue;
 
 
     const closestX = Math.max(box.min.x, Math.min(rx, box.max.x));
@@ -1966,7 +1991,7 @@ function updateNPCs(dt) {
 
   for (let i = 0; i < activeNPCs.length; i++) {
     const npc = activeNPCs[i];
-    if (npc.isDead) continue;
+    if (npc.isDead || npc.isSCP) continue;
 
     if (npc.batonCooldown > 0) npc.batonCooldown = Math.max(0, npc.batonCooldown - dt);
     if (npc.batonSwingTimer > 0) npc.batonSwingTimer = Math.max(0, npc.batonSwingTimer - dt);
@@ -2815,7 +2840,15 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyE") handlePlayerInteract();
   if (e.code === "KeyG") window.dropHeldItem();
   if (e.code === "KeyI") window.toggleInventoryModal();
-  if (e.code === "KeyC") isCrouching = !isCrouching;
+  if (e.code === "KeyC") {
+    if (!isCrouching) {
+      isCrouching = true;
+    } else if (canStandUp()) {
+      isCrouching = false;
+    } else {
+      window.showStatusToast("Low ceiling — cannot stand up inside vent!", "#f59e0b");
+    }
+  }
   if (e.code === "Space" && isGrounded && !isDead && !isMenuOpen) {
     velocityY = JUMP_FORCE;
     isGrounded = false;
@@ -5283,7 +5316,8 @@ window.addEventListener("keydown", function (e) {
   // =========================================================
   // 3. SHARED LINE-OF-SIGHT & MOVEMENT HELPERS
   // =========================================================
-    const scpCheckRay = new THREE.Raycaster();
+  const scpCheckRay = new THREE.Raycaster();
+  scpCheckRay.isSCPLOS = true;
   const scpViewFrustum = new THREE.Frustum();
   const scpProjMatrix = new THREE.Matrix4();
 
@@ -5300,7 +5334,8 @@ window.addEventListener("keydown", function (e) {
     for (let i = 0; i < window.mapColliders.length; i++) {
       const c = window.mapColliders[i];
       if (!c || (c.position && c.position.y < -2.0)) continue;
-      if (c.material && c.material.transparent && c.material.opacity < 0.75) continue;
+      const mats = Array.isArray(c.material) ? c.material : [c.material];
+      if (mats.some((m) => m && (m.transparent || m.opacity < 0.9 || m.alphaTest > 0))) continue;
       const b = new THREE.Box3().setFromObject(c);
       if (b.max.y < 0.8 || b.min.y > 2.1) continue;
       opaqueWalls.push(c);
@@ -5316,13 +5351,14 @@ window.addEventListener("keydown", function (e) {
     const dist = Math.hypot(dx, dz);
     if (dist > maxDist) return false;
 
-    let inCameraView = false;
+      let inCameraView = false;
     if (typeof camera !== "undefined" && camera) {
-      camera.updateMatrixWorld();
+      camera.updateMatrixWorld(true);
+      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
       scpProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       scpViewFrustum.setFromProjectionMatrix(scpProjMatrix);
       const npcBox = new THREE.Box3().setFromObject(npc.group);
-      npcBox.expandByScalar(0.18);
+      npcBox.expandByScalar(0.25);
       inCameraView = scpViewFrustum.intersectsBox(npcBox);
     }
 
@@ -5484,7 +5520,7 @@ window.addEventListener("keydown", function (e) {
         npc.rig.rightArm.shoulder.rotation.x = -Math.PI * 0.72;
       }
       // Check if player looks at SCP-096's face without SCRAMBLE goggles
-      if (!wearingScramble && isPlayerLookingAtSCP(npc, 28.0, 0.72)) {
+            if (!wearingScramble && isPlayerLookingAtSCP(npc, 28.0, 0.55)) {
         npc.rageState = "triggered";
         npc.rageWindupTimer = 4.5;
         if (typeof window.showStatusToast === "function") {
@@ -5889,7 +5925,9 @@ window.addEventListener("keydown", function (e) {
     const origIntersectObjects = THREE.Raycaster.prototype.intersectObjects;
     THREE.Raycaster.prototype.intersectObjects = function (objects, recursive, optionalTarget) {
       // Only throttle mid-range NPC Line-of-Sight checks (far between 4.5 and 36), never gunshots or E-interact
+            // Only throttle mid-range NPC Line-of-Sight checks (far between 4.5 and 36), never SCP vision, gunshots, or E-interact
       if (
+        !this.isSCPLOS &&
         !optionalTarget &&
         this.far > 4.5 &&
         this.far <= 36.0 &&
