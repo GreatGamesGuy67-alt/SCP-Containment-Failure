@@ -10082,3 +10082,115 @@ window.addEventListener("keydown", function (e) {
     window.registerEngineFrameHook(updateNPCSittingCrouchingAndItems);
   }
 })();
+/*=========================================================/
+/====[ PERSISTENT NPC & SCP DEATHS ACROSS SECTORS ]========/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  // Stores dead NPCs for the current run: key -> { id, role, map, x, y, z, loot, hairStyle }
+  window.deadNPCRegistry = new Map();
+
+  function getRegistryKey(mapName, npcId) {
+    return `${mapName || "global"}::${String(npcId || "").trim()}`;
+  }
+
+  // 1. Record NPC / SCP death + exact position + remaining pocket loot
+  if (typeof window.defeatNPC === "function") {
+    const origDefeatNPC = window.defeatNPC;
+    window.defeatNPC = function (npc) {
+      const res = origDefeatNPC.apply(this, arguments);
+
+      if (npc && npc.id) {
+        const mapName = typeof current_map === "string" ? current_map : "global";
+        const key = getRegistryKey(mapName, npc.id);
+        window.deadNPCRegistry.set(key, {
+          id: npc.id,
+          role: npc.role,
+          map: mapName,
+          x: npc.group ? npc.group.position.x : 0,
+          y: 0.22,
+          z: npc.group ? npc.group.position.z : 0,
+          loot: Array.isArray(npc.loot) ? npc.loot.slice() : []
+        });
+      }
+
+      return res;
+    };
+  }
+
+  // 2. Intercept window.spawnNPC so dead IDs never respawn alive when re-entering a sector
+  if (typeof window.spawnNPC === "function") {
+    const origSpawnNPC = window.spawnNPC;
+    window.spawnNPC = function (roleKey, x, y, z, options = {}) {
+      const opts = typeof x === "object" && x !== null ? (y || {}) : (options || {});
+      const mapName = typeof current_map === "string" ? current_map : "global";
+      const candidateId = opts.name;
+
+      // If this named NPC/SCP already died in this sector during the current run:
+      if (candidateId) {
+        const key = getRegistryKey(mapName, candidateId);
+        const deadRecord = window.deadNPCRegistry.get(key);
+
+        if (deadRecord) {
+          // Spawn them already dead at their exact death spot with whatever loot wasn't taken yet
+          const corpse = origSpawnNPC.call(
+            this,
+            roleKey,
+            deadRecord.x,
+            0,
+            deadRecord.z,
+            Object.assign({}, opts, {
+              name: deadRecord.id,
+              hostile: false,
+              loot: deadRecord.loot.slice()
+            })
+          );
+
+          if (corpse) {
+            corpse.isDead = true;
+            corpse.hostile = false;
+            corpse.health = 0;
+            if (corpse.alertSprite) corpse.alertSprite.visible = false;
+            if (corpse.group) {
+              corpse.group.rotation.z = Math.PI / 2;
+              corpse.group.position.y = 0.22;
+            }
+          }
+          return corpse;
+        }
+      }
+
+      return origSpawnNPC.apply(this, arguments);
+    };
+  }
+
+  // 3. Also prevent dead cross-sector pursuers from queuing up
+  if (typeof window.SwitchSector === "function") {
+    const origSwitch = window.SwitchSector;
+    window.SwitchSector = function () {
+      const result = origSwitch.apply(this, arguments);
+      if (Array.isArray(window.crossSectorPursuers)) {
+        window.crossSectorPursuers = window.crossSectorPursuers.filter((p) => {
+          if (!p || !p.name) return true;
+          for (const entry of window.deadNPCRegistry.values()) {
+            if (entry.id === p.name) return false;
+          }
+          return true;
+        });
+      }
+      return result;
+    };
+    window.switchMap = window.SwitchSector;
+    window.SwitchMap = window.SwitchSector;
+  }
+
+  // 4. Reset graveyard when starting a fresh run on Respawn
+  if (typeof window.respawnPlayer === "function") {
+    const origRespawn = window.respawnPlayer;
+    window.respawnPlayer = function () {
+      window.deadNPCRegistry.clear();
+      return origRespawn.apply(this, arguments);
+    };
+  }
+})();
