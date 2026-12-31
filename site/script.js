@@ -8103,3 +8103,1220 @@ window.addEventListener("keydown", function (e) {
     window.registerEngineFrameHook(updateLivingNPCEcosystem);
   }
 })();
+/*=========================================================/
+/====[ UNIFIED COMBAT, GUNS & NPC ATTACKER AWARENESS ]=====/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  // =========================================================
+  // 1. UNIVERSAL NPC DAMAGE & ATTACKER TRACKING SYSTEM
+  // =========================================================
+  const SECURITY_FACTIONS = new Set([
+    "guard",
+    "MTF",
+    "epsillion11",
+    "NU-7",
+    "aplha1",
+    "beta7",
+    "GOC"
+  ]);
+
+  const INSURGENT_FACTIONS = new Set([
+    "CI",
+    "deltacommand"
+  ]);
+
+  const BENIGN_SCPS = new Set(["scp999", "scp131", "scp131a", "scp131b"]);
+
+  function isHostileAnomaly(npc) {
+    if (!npc || npc.isDead) return false;
+    if (npc.isZombie) return true;
+    if (!npc.isSCP) return false;
+    if (BENIGN_SCPS.has(npc.scpType)) return false;
+    if (npc.scpType === "scp096" && npc.rageState === "docile") return false;
+    if (npc.scpType === "scp173" && npc.isContainedInCell) return false;
+    return true;
+  }
+
+  /**
+   * Universal damage handler so any NPC knows who/what hit them:
+   * @param {Object} victim - The target NPC object
+   * @param {number} amount - Damage amount
+   * @param {Object|string} attacker - Player ("player"), an NPC object, or an SCP/hazard string
+   * @param {Object} options - { isHeadshot, weaponName, cause }
+   */
+  window.damageNPC = function (victim, amount, attacker = "player", options = {}) {
+    if (!victim || victim.isDead) return false;
+    const dmg = Math.max(0, Number(amount) || 0);
+    if (dmg <= 0) return false;
+
+    victim.health = Math.max(0, (victim.health || 100) - dmg);
+    victim.stealthPacified = false;
+
+    // Identify the attacker cleanly
+    const isPlayerAttacker = attacker === "player" || (attacker && attacker.isPlayer);
+    const attackerNPC = !isPlayerAttacker && attacker && typeof attacker === "object" ? attacker : null;
+    const attackerName = isPlayerAttacker
+      ? (typeof Player !== "undefined" ? Player : "Player")
+      : attackerNPC
+        ? attackerNPC.id
+        : String(attacker || "Unknown");
+
+    victim.lastAttacker = attacker;
+    victim.lastAttackerName = attackerName;
+    victim.lastHitTime = performance.now();
+
+    // Unpause if victim was chatting
+    if (victim.isConversing) {
+      victim.isConversing = false;
+      victim.conversationPartner = null;
+      victim.conversationTimer = 0;
+    }
+
+    // Wake up SCP-096 if shot or hit while docile
+    if (victim.isSCP && victim.scpType === "scp096" && victim.rageState === "docile") {
+      victim.rageState = "triggered";
+      victim.rageWindupTimer = 3.5;
+      victim.anomalyTarget = attackerNPC || "player";
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast("⚠️ SCP-096 WAS ATTACKED AND IS ENRAGING!", "#ef4444");
+      }
+    }
+
+    // Reaction logic for human NPCs (non-SCP, non-zombie)
+    if (!victim.isSCP && !victim.isZombie) {
+      if (isPlayerAttacker) {
+        // Player hit this NPC
+        victim.combatTarget = "player";
+        victim.hostile = true;
+        victim.objective = "terminate_classD";
+        victim.repathTimer = 0;
+
+        if (typeof window.npcSpeak === "function" && (victim.hitBarkCooldown || 0) <= 0) {
+          victim.hitBarkCooldown = 3.0;
+          const line = options.isHeadshot
+            ? "Argh! Taking heavy fire!"
+            : SECURITY_FACTIONS.has(victim.role)
+              ? "Shots fired! Engaging target!"
+              : "Help! I'm being attacked!";
+          window.npcSpeak(victim, line, "#ef4444", 3.0, true);
+        }
+
+        if (typeof window.alertGuardsInLineOfSight === "function") {
+          window.alertGuardsInLineOfSight(victim);
+        }
+      } else if (attackerNPC) {
+        // Another NPC, Zombie, or SCP hit this NPC!
+        victim.combatTarget = attackerNPC;
+        victim.hostile = true;
+        victim.repathTimer = 0;
+
+        // Turn to face whoever attacked them
+        if (victim.group && attackerNPC.group) {
+          victim.group.rotation.y = Math.atan2(
+            attackerNPC.group.position.x - victim.group.position.x,
+            attackerNPC.group.position.z - victim.group.position.z
+          );
+        }
+
+        if (typeof window.npcSpeak === "function" && (victim.hitBarkCooldown || 0) <= 0) {
+          victim.hitBarkCooldown = 3.5;
+          const alertMsg = attackerNPC.isSCP
+            ? `Contact with ${attackerNPC.id}! Open fire!`
+            : attackerNPC.isZombie
+              ? "Infected hostiles attacking! Put it down!"
+              : INSURGENT_FACTIONS.has(attackerNPC.role)
+                ? "Chaos Insurgency ambush! Return fire!"
+                : `Taking fire from ${attackerNPC.id}!`;
+          window.npcSpeak(victim, alertMsg, "#ef4444", 3.2, true);
+        }
+
+        // Alert nearby allied Guards/MTF to fight the NPC/SCP attacker (NOT the player!)
+        if (Array.isArray(activeNPCs) && victim.group) {
+          for (let i = 0; i < activeNPCs.length; i++) {
+            const ally = activeNPCs[i];
+            if (!ally || ally === victim || ally.isDead || ally.isZombie || ally.isSCP) continue;
+            if (!SECURITY_FACTIONS.has(ally.role)) continue;
+
+            const d = Math.hypot(
+              ally.group.position.x - victim.group.position.x,
+              ally.group.position.z - victim.group.position.z
+            );
+            if (d <= 22.0 && typeof hasLineOfSight === "function" && hasLineOfSight(ally.group.position, victim.group.position)) {
+              ally.combatTarget = attackerNPC;
+              ally.hostile = true;
+              ally.repathTimer = 0;
+            }
+          }
+        }
+      }
+    }
+
+    // Handle defeat / death
+    if (victim.health <= 0 && !victim.isDead) {
+      if (typeof window.defeatNPC === "function") {
+        window.defeatNPC(victim);
+      } else {
+        victim.isDead = true;
+        victim.hostile = false;
+        if (victim.group) {
+          victim.group.rotation.z = Math.PI / 2;
+          victim.group.position.y = 0.22;
+        }
+      }
+      return true;
+    }
+
+    return false;
+  };
+
+  // =========================================================
+  // 2. POOLED TRACERS, GUN DAMAGE & ZERO-LAG P90 / [F] FIRING
+  // =========================================================
+  const GUN_CONFIG = {
+    glock16: {
+      label: "Glock-16",
+      damage: 28,
+      headshotMult: 2.0,
+      fireRate: 0.20,
+      magSize: 15,
+      ammoType: "302cal_ammo",
+      auto: false,
+      spread: 0.012,
+      range: 60
+    },
+    deagle: {
+      label: "Desert Eagle .50",
+      damage: 58,
+      headshotMult: 2.3,
+      fireRate: 0.38,
+      magSize: 7,
+      ammoType: "50cal_ammo",
+      auto: false,
+      spread: 0.015,
+      range: 70
+    },
+    P90: {
+      label: "FN P90 SMG",
+      damage: 21,
+      headshotMult: 1.85,
+      fireRate: 0.095,
+      magSize: 50,
+      ammoType: "302cal_ammo",
+      auto: true,
+      spread: 0.022,
+      range: 55
+    }
+  };
+
+  const magCounts = {
+    glock16: 15,
+    deagle: 7,
+    P90: 50
+  };
+
+  let gunCooldown = 0;
+  let gunReloadTimer = 0;
+  let triggerDown = false;
+
+  const TRACER_POOL_SIZE = 12;
+  const tracerPool = [];
+  let tracerCursor = 0;
+
+  function ensureTracerPool() {
+    if (tracerPool.length > 0 || typeof scene === "undefined") return;
+    for (let i = 0; i < TRACER_POOL_SIZE; i++) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
+      const mat = new THREE.LineBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.92 });
+      const line = new THREE.Line(geom, mat);
+      line.visible = false;
+      line.frustumCulled = false;
+      scene.add(line);
+      tracerPool.push({ line, life: 0 });
+    }
+  }
+
+  function drawPooledTracer(startVec, endVec, colorHex = 0xfef08a) {
+    ensureTracerPool();
+    if (tracerPool.length === 0) return;
+    const slot = tracerPool[tracerCursor];
+    tracerCursor = (tracerCursor + 1) % TRACER_POOL_SIZE;
+
+    const pos = slot.line.geometry.attributes.position;
+    pos.setXYZ(0, startVec.x, startVec.y, startVec.z);
+    pos.setXYZ(1, endVec.x, endVec.y, endVec.z);
+    pos.needsUpdate = true;
+
+    slot.line.material.color.setHex(colorHex);
+    slot.line.visible = true;
+    slot.life = 0.07;
+  }
+
+  // Cached wall colliders so P90 never filters hundreds of meshes per bullet
+  let cachedWalls = [];
+  let cachedWallsCount = -1;
+  let cachedWallsMap = "";
+
+  function getCachedWallColliders() {
+    if (!Array.isArray(window.mapColliders)) return [];
+    const mapName = typeof current_map === "string" ? current_map : "";
+    if (cachedWallsCount !== window.mapColliders.length || cachedWallsMap !== mapName) {
+      cachedWallsCount = window.mapColliders.length;
+      cachedWallsMap = mapName;
+      cachedWalls = window.mapColliders.filter((c) => c && (!c.position || c.position.y > -2.0));
+    }
+    return cachedWalls;
+  }
+
+  function getReserveBullets(ammoType) {
+    let packs = 0;
+    if (Array.isArray(hotbar_items)) {
+      for (let i = 0; i < hotbar_items.length; i++) {
+        if (hotbar_items[i] === ammoType) packs++;
+      }
+    }
+    if (Array.isArray(invetory)) {
+      for (let i = 0; i < invetory.length; i++) {
+        if (invetory[i] === ammoType) packs++;
+      }
+    }
+    return packs * 30;
+  }
+
+  function useOneAmmoPack(ammoType) {
+    if (Array.isArray(hotbar_items)) {
+      for (let i = 0; i < hotbar_items.length; i++) {
+        if (hotbar_items[i] === ammoType) {
+          hotbar_items[i] = null;
+          return true;
+        }
+      }
+    }
+    if (Array.isArray(invetory)) {
+      for (let i = 0; i < invetory.length; i++) {
+        if (invetory[i] === ammoType) {
+          invetory[i] = null;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  const bulletRay = new THREE.Raycaster();
+  bulletRay.isBulletRay = true;
+
+  window.fireCurrentWeapon = function () {
+    if (typeof isDead !== "undefined" && isDead) return false;
+    if (typeof isMenuOpen !== "undefined" && isMenuOpen) return false;
+    if (typeof isChatOpen !== "undefined" && isChatOpen) return false;
+    if (gunCooldown > 0 || gunReloadTimer > 0) return false;
+
+    const held =
+      typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+        ? hotbar_items[item_held]
+        : null;
+    const spec = GUN_CONFIG[held];
+    if (!spec) return false;
+
+    const rounds = magCounts[held] || 0;
+    if (rounds <= 0) {
+      gunCooldown = 0.25;
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast("Click! Empty magazine — press [R] to reload.", "#f59e0b");
+      }
+      return true;
+    }
+
+    magCounts[held] = rounds - 1;
+    gunCooldown = spec.fireRate;
+
+    if (typeof window.playGameSound === "function") {
+      window.playGameSound(held, 0.85);
+    }
+
+    if (typeof Player_Pitch !== "undefined") {
+      Player_Pitch = Math.min(Math.PI / 2 - 0.05, Player_Pitch + 0.012);
+    }
+
+    const origin = new THREE.Vector3();
+    camera.getWorldPosition(origin);
+
+    const dir = new THREE.Vector3(
+      (Math.random() - 0.5) * spec.spread,
+      (Math.random() - 0.5) * spec.spread,
+      -1
+    )
+      .applyQuaternion(camera.quaternion)
+      .normalize();
+
+    const muzzle = origin.clone().addScaledVector(dir, 0.55).add(new THREE.Vector3(0, -0.08, 0));
+
+    bulletRay.set(origin, dir);
+    bulletRay.far = spec.range;
+
+    // 1. Wall check
+    let closestHitDist = spec.range;
+    const walls = getCachedWallColliders();
+    if (walls.length > 0) {
+      const wallHits = bulletRay.intersectObjects(walls, true);
+      if (wallHits.length > 0) {
+        closestHitDist = wallHits[0].distance;
+      }
+    }
+
+    // 2. NPC / SCP / Zombie hit check (both mesh raycast AND capsule cylinder fallback so shots never miss)
+    let hitTarget = null;
+    let isHeadshot = false;
+
+    if (Array.isArray(activeNPCs)) {
+      for (let i = 0; i < activeNPCs.length; i++) {
+        const npc = activeNPCs[i];
+        if (!npc || npc.isDead || !npc.group) continue;
+
+        const meshHits = bulletRay.intersectObjects(npc.group.children, true);
+        if (meshHits.length > 0 && meshHits[0].distance < closestHitDist) {
+          closestHitDist = meshHits[0].distance;
+          hitTarget = npc;
+          isHeadshot = meshHits[0].point.y >= npc.group.position.y + 1.45;
+          continue;
+        }
+
+        // Capsule fallback along ray for fast-moving targets
+        const toNPC = new THREE.Vector3(
+          npc.group.position.x - origin.x,
+          (npc.group.position.y + 1.15) - origin.y,
+          npc.group.position.z - origin.z
+        );
+        const proj = toNPC.dot(dir);
+        if (proj > 0.3 && proj < closestHitDist) {
+          const closestPt = origin.clone().addScaledVector(dir, proj);
+          const horizErr = Math.hypot(
+            closestPt.x - npc.group.position.x,
+            closestPt.z - npc.group.position.z
+          );
+          const vertMin = npc.group.position.y - 0.1;
+          const vertMax = npc.group.position.y + 2.15;
+          if (horizErr <= 0.42 && closestPt.y >= vertMin && closestPt.y <= vertMax) {
+            closestHitDist = proj;
+            hitTarget = npc;
+            isHeadshot = closestPt.y >= npc.group.position.y + 1.48;
+          }
+        }
+      }
+    }
+
+    const endPt = origin.clone().addScaledVector(dir, closestHitDist);
+    drawPooledTracer(muzzle, endPt, 0xfef08a);
+
+    if (hitTarget) {
+      const finalDamage = Math.round(spec.damage * (isHeadshot ? spec.headshotMult : 1.0));
+      if (isHeadshot && typeof window.showStatusToast === "function") {
+        window.showStatusToast(`HEADSHOT! -${finalDamage} HP`, "#facc15");
+      }
+      window.damageNPC(hitTarget, finalDamage, "player", {
+        isHeadshot,
+        weaponName: held
+      });
+    }
+
+    // Gunshot noise alerts nearby security if player is non-authorized
+    if (
+      typeof Player !== "undefined" &&
+      ["classD", "Class-D", "civilian", "CI", "deltacommand"].includes(Player) &&
+      Array.isArray(activeNPCs)
+    ) {
+      for (let i = 0; i < activeNPCs.length; i++) {
+        const n = activeNPCs[i];
+        if (!n || n.isDead || !SECURITY_FACTIONS.has(n.role)) continue;
+        const d = Math.hypot(n.group.position.x - Player_X, n.group.position.z - Player_Z);
+        if (d <= 24.0 && typeof hasLineOfSight === "function" && hasLineOfSight(n.group.position, { x: Player_X, z: Player_Z })) {
+          n.combatTarget = "player";
+          n.hostile = true;
+          n.stealthPacified = false;
+          n.objective = "terminate_classD";
+          n.repathTimer = 0;
+        }
+      }
+    }
+
+    return true;
+  };
+
+  window.reloadCurrentWeapon = function () {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (typeof isMenuOpen !== "undefined" && isMenuOpen) return;
+    if (typeof isChatOpen !== "undefined" && isChatOpen) return;
+    if (gunReloadTimer > 0) return;
+
+    const held =
+      typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+        ? hotbar_items[item_held]
+        : null;
+    const spec = GUN_CONFIG[held];
+    if (!spec) return;
+
+    if ((magCounts[held] || 0) >= spec.magSize) return;
+    if (!useOneAmmoPack(spec.ammoType)) {
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast(`Out of ${spec.ammoType}!`, "#ef4444");
+      }
+      return;
+    }
+
+    gunReloadTimer = 1.3;
+    if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+    if (typeof window.showStatusToast === "function") {
+      window.showStatusToast(`Reloading ${spec.label}...`, "#38bdf8");
+    }
+  };
+
+  // =========================================================
+  // 3. SCP-999 & SCP-131 HIGH-POLY 3D RIGS + SPAWN HOOK
+  // =========================================================
+  function buildSCP999Rig() {
+    const root = new THREE.Group();
+
+    const slimeMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf97316,
+      emissive: 0xea580c,
+      emissiveIntensity: 0.22,
+      roughness: 0.18,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.88
+    });
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xfdba74 });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x090d16 });
+    const highlightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    // Gelatinous dome body
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.46, 24, 18), slimeMat);
+    body.scale.set(1.25, 0.78, 1.25);
+    body.position.y = 0.34;
+
+    const innerGlow = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), coreMat);
+    innerGlow.position.y = 0.32;
+
+    // Cute peanut-blob head mound
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 20, 16), slimeMat);
+    head.scale.set(1.1, 0.9, 1.0);
+    head.position.set(0, 0.68, 0.08);
+
+    // Big glossy black eyes with white shine dots
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), eyeMat);
+    eyeL.position.set(-0.095, 0.72, 0.31);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.095;
+
+    const shineL = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), highlightMat);
+    shineL.position.set(-0.08, 0.735, 0.355);
+    const shineR = shineL.clone();
+    shineR.position.x = 0.11;
+
+    // Happy curved smile
+    const smile = new THREE.Mesh(
+      new THREE.TorusGeometry(0.055, 0.012, 8, 16, Math.PI),
+      eyeMat
+    );
+    smile.rotation.z = Math.PI;
+    smile.position.set(0, 0.65, 0.33);
+
+    // Waving slime pseudopod arms
+    const buildPseudopod = (side) => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.44, 0.42, 0.06);
+      const pod = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.24, 8, 12), slimeMat);
+      pod.rotation.z = side * -0.85;
+      pod.position.set(side * 0.14, 0.06, 0.05);
+      const handMesh = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), slimeMat);
+      handMesh.position.set(side * 0.26, 0.14, 0.08);
+      shoulder.add(pod, handMesh);
+      root.add(shoulder);
+      return { shoulder, handMesh };
+    };
+
+    const leftArm = buildPseudopod(-1);
+    const rightArm = buildPseudopod(1);
+
+    // Dummy hip groups so generic rig loops never error
+    const leftLeg = { hip: new THREE.Group() };
+    const rightLeg = { hip: new THREE.Group() };
+
+    root.add(body, innerGlow, head, eyeL, eyeR, shineL, shineR, smile);
+    root.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    return { root, body, head, torso: body, leftArm, rightArm, leftLeg, rightLeg };
+  }
+
+  function buildSCP131Rig(variantColor = 0xfacc15) {
+    const root = new THREE.Group();
+
+    const shellMat = new THREE.MeshStandardMaterial({
+      color: variantColor,
+      roughness: 0.35,
+      metalness: 0.15
+    });
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.45
+    });
+    const scleraMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.2
+    });
+    const irisMat = new THREE.MeshBasicMaterial({ color: 0x0284c7 });
+    const pupilMat = new THREE.MeshBasicMaterial({ color: 0x090d16 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.5 });
+
+    // Teardrop pod body
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 16), shellMat);
+    body.scale.set(1.0, 1.25, 1.05);
+    body.position.y = 0.32;
+
+    const topCrest = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.22, 16), shellMat);
+    topCrest.position.y = 0.62;
+
+    const trimRing = new THREE.Mesh(new THREE.TorusGeometry(0.225, 0.018, 8, 22), stripeMat);
+    trimRing.rotation.x = Math.PI / 2;
+    trimRing.position.y = 0.24;
+
+    // Giant central cyclops eye (used to lock gaze on SCP-173!)
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.135, 18, 16), scleraMat);
+    sclera.position.set(0, 0.36, 0.16);
+
+    const iris = new THREE.Mesh(new THREE.CircleGeometry(0.08, 18), irisMat);
+    iris.position.set(0, 0.36, 0.296);
+
+    const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.042, 16), pupilMat);
+    pupil.position.set(0, 0.36, 0.298);
+
+    // Bottom roller wheel
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.12, 14), wheelMat);
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(0, 0.075, 0);
+
+    const leftArm = { shoulder: new THREE.Group(), handMesh: new THREE.Group() };
+    const rightArm = { shoulder: new THREE.Group(), handMesh: new THREE.Group() };
+    const leftLeg = { hip: new THREE.Group() };
+    const rightLeg = { hip: new THREE.Group() };
+
+    root.add(body, topCrest, trimRing, sclera, iris, pupil, wheel);
+    root.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    return { root, body, head: sclera, torso: body, wheel, leftArm, rightArm, leftLeg, rightLeg };
+  }
+
+  // Hook into window.spawnNPC so spawnNPC("scp999", ...) and spawnNPC("scp131", ...) work anywhere
+  if (typeof window.spawnNPC === "function") {
+    const prevSpawn = window.spawnNPC;
+    window.spawnNPC = function (roleKey, x, y, z, options = {}) {
+      const norm = String(roleKey || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (norm === "scp999" || norm === "scp131" || norm === "scp131a" || norm === "scp131b") {
+        let px = x, py = y, pz = z, opts = options;
+        if (typeof x === "object" && x !== null) {
+          px = x.x || 0;
+          py = x.y || 0;
+          pz = x.z || 0;
+          opts = y || {};
+        }
+
+        const is999 = norm === "scp999";
+        const is131B = norm === "scp131b" || (opts && opts.variant === "orange");
+        const rig = is999
+          ? buildSCP999Rig()
+          : buildSCP131Rig(is131B ? 0xea580c : 0xfacc15);
+        rig.root.position.set(px, py, pz);
+
+        const defaultName = is999
+          ? "SCP-999"
+          : is131B
+            ? "SCP-131-B"
+            : "SCP-131-A";
+
+        const npc = {
+          id: opts.name || defaultName,
+          role: norm,
+          scpType: is999 ? "scp999" : "scp131",
+          isSCP: true,
+          group: rig.root,
+          rig: rig,
+          alertSprite: null,
+          health: opts.health || (is999 ? 1500 : 400),
+          maxHealth: opts.health || (is999 ? 1500 : 400),
+          isDead: false,
+          hostile: false,
+          stealthPacified: false,
+          objective: is999 ? "heal_and_play" : "monitor_173",
+          homePos: new THREE.Vector3(px, py, pz),
+          targetPos: null,
+          path: [],
+          pathIndex: 0,
+          repathTimer: 0,
+          healCooldown: 0,
+          chirpCooldown: 0,
+          loot: []
+        };
+
+        if (typeof mapContainer !== "undefined") mapContainer.add(rig.root);
+        if (Array.isArray(activeNPCs)) activeNPCs.push(npc);
+        return npc;
+      }
+
+      return prevSpawn.apply(this, arguments);
+    };
+  }
+
+  // =========================================================
+  // 4. ANOMALY OMNIVORE AI (SCPS ATTACK ALL HUMANS) + 999 & 131 AI
+  // =========================================================
+  function moveEntitySmooth(npc, goalPos, speed, dt, stopDist = 1.45) {
+    const dist = Math.hypot(goalPos.x - npc.group.position.x, goalPos.z - npc.group.position.z);
+    if (dist <= stopDist) return dist;
+
+    npc.repathTimer = Math.max(0, (npc.repathTimer || 0) - dt);
+    if (npc.repathTimer <= 0 && typeof findAStarPath === "function") {
+      npc.repathTimer = 0.35;
+      npc.path = findAStarPath(npc.group.position, goalPos);
+      npc.pathIndex = 0;
+    }
+
+    if (npc.path && npc.pathIndex < npc.path.length) {
+      const wp = npc.path[npc.pathIndex];
+      const dx = wp.x - npc.group.position.x;
+      const dz = wp.z - npc.group.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.38) {
+        npc.pathIndex++;
+      } else {
+        const step = Math.min(d, speed * dt);
+        let nx = npc.group.position.x + (dx / d) * step;
+        let nz = npc.group.position.z + (dz / d) * step;
+        if (typeof resolveNPCCollisions === "function") {
+          const res = resolveNPCCollisions(npc, nx, nz);
+          nx = res.x;
+          nz = res.z;
+        }
+        npc.group.position.x = nx;
+        npc.group.position.z = nz;
+        npc.group.rotation.y = Math.atan2(dx, dz);
+      }
+    } else if (typeof hasLineOfSight === "function" && hasLineOfSight(npc.group.position, goalPos)) {
+      const dx = goalPos.x - npc.group.position.x;
+      const dz = goalPos.z - npc.group.position.z;
+      const step = Math.min(dist - stopDist * 0.8, speed * dt);
+      let nx = npc.group.position.x + (dx / dist) * step;
+      let nz = npc.group.position.z + (dz / dist) * step;
+      if (typeof resolveNPCCollisions === "function") {
+        const res = resolveNPCCollisions(npc, nx, nz);
+        nx = res.x;
+        nz = res.z;
+      }
+      npc.group.position.x = nx;
+      npc.group.position.z = nz;
+      npc.group.rotation.y = Math.atan2(dx, dz);
+    }
+
+    return dist;
+  }
+
+  function findNearestLivingHumanNPC(fromPos, maxRange = 24.0) {
+    if (!Array.isArray(activeNPCs)) return null;
+    let best = null;
+    let bestD = maxRange;
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const h = activeNPCs[i];
+      if (!h || h.isDead || h.isSCP || h.isZombie) continue;
+      const d = Math.hypot(h.group.position.x - fromPos.x, h.group.position.z - fromPos.z);
+      if (d < bestD) {
+        bestD = d;
+        best = h;
+      }
+    }
+    return best ? { npc: best, dist: bestD } : null;
+  }
+
+  function updateAllAnomaliesAndBenignSCPs(dt) {
+    if (!Array.isArray(activeNPCs)) return;
+
+    // 1. Collect all active SCP-131 Eye Pods first so we know if any are watching SCP-173!
+    const eyePods = [];
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const n = activeNPCs[i];
+      if (n && !n.isDead && n.isSCP && n.scpType === "scp131") {
+        eyePods.push(n);
+      }
+    }
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isDead) continue;
+
+      npc.anomalyAttackTimer = Math.max(0, (npc.anomalyAttackTimer || 0) - dt);
+
+      // -------------------------------------------------------
+      // A. SCP-999 ("The Tickle Monster"): Follows & Heals Everyone!
+      // -------------------------------------------------------
+      if (npc.isSCP && npc.scpType === "scp999") {
+        npc.healCooldown = Math.max(0, (npc.healCooldown || 0) - dt);
+
+        // Squishy jiggle animation
+        const wobble = Math.sin(performance.now() * 0.009 + i) * 0.08;
+        if (npc.rig && npc.rig.body) {
+          npc.rig.body.scale.set(1.25 + wobble, 0.78 - wobble * 0.8, 1.25 + wobble);
+        }
+        if (npc.rig && npc.rig.leftArm && npc.rig.rightArm) {
+          npc.rig.leftArm.shoulder.rotation.z = Math.sin(performance.now() * 0.01) * 0.25;
+          npc.rig.rightArm.shoulder.rotation.z = -Math.sin(performance.now() * 0.01) * 0.25;
+        }
+
+        // Find nearest human (Player or injured NPC) to follow & tickle-heal
+        const playerAlive = typeof isDead === "undefined" || !isDead;
+        const pDist = playerAlive && typeof Player_X !== "undefined"
+          ? Math.hypot(Player_X - npc.group.position.x, Player_Z - npc.group.position.z)
+          : 999;
+        const nearHuman = findNearestLivingHumanNPC(npc.group.position, 20.0);
+
+        let followPos = null;
+        if (playerAlive && pDist <= 18.0 && (!nearHuman || pDist <= nearHuman.dist)) {
+          followPos = { x: Player_X, z: Player_Z };
+        } else if (nearHuman) {
+          followPos = nearHuman.npc.group.position;
+        }
+
+        if (followPos) {
+          moveEntitySmooth(npc, followPos, 3.6, dt, 1.45);
+        } else if (Math.random() < dt * 0.35 && typeof isGridPointBlocked === "function") {
+          const rx = npc.homePos.x + (Math.random() - 0.5) * 8;
+          const rz = npc.homePos.z + (Math.random() - 0.5) * 8;
+          if (!isGridPointBlocked(rx, rz, 0.5)) {
+            npc.path = typeof findAStarPath === "function" ? findAStarPath(npc.group.position, new THREE.Vector3(rx, 0, rz)) : [];
+            npc.pathIndex = 0;
+          }
+        }
+
+        // Tickle-heal aura every 2.2 seconds for player & NPCs within 2.4m
+        if (npc.healCooldown <= 0) {
+          let healedSomeone = false;
+          if (playerAlive && pDist <= 2.4 && typeof health !== "undefined" && health < 100) {
+            health = Math.min(100, health + 12);
+            if (typeof stamina !== "undefined") stamina = Math.min(100, stamina + 20);
+            if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+            if (typeof window.showStatusToast === "function") {
+              window.showStatusToast("🧡 SCP-999 tickles you! (+12 HP & Stamina)", "#fb923c");
+            }
+            healedSomeone = true;
+          }
+          if (nearHuman && nearHuman.dist <= 2.5 && nearHuman.npc.health < (nearHuman.npc.maxHealth || 100)) {
+            nearHuman.npc.health = Math.min(nearHuman.npc.maxHealth || 100, nearHuman.npc.health + 15);
+            healedSomeone = true;
+          }
+          if (healedSomeone) {
+            npc.healCooldown = 2.2;
+            if (typeof window.npcSpeak === "function") {
+              window.npcSpeak(npc, "*happy gurgle!*", "#fb923c", 2.0, false);
+            }
+          }
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // B. SCP-131 ("Eye Pods"): Rolls Around & Freezes SCP-173!
+      // -------------------------------------------------------
+      if (npc.isSCP && npc.scpType === "scp131") {
+        npc.chirpCooldown = Math.max(0, (npc.chirpCooldown || 0) - dt);
+
+        // Look for any SCP-173 in the map to roll up to and stare down
+        let target173 = null;
+        let best173Dist = 36.0;
+        for (let k = 0; k < activeNPCs.length; k++) {
+          const other = activeNPCs[k];
+          if (!other || other.isDead || !other.isSCP || other.scpType !== "scp173") continue;
+          const d = Math.hypot(other.group.position.x - npc.group.position.x, other.group.position.z - npc.group.position.z);
+          if (d < best173Dist) {
+            best173Dist = d;
+            target173 = other;
+          }
+        }
+
+        if (target173) {
+          // Roll within 3.2m of SCP-173 and lock its unblinking eye directly onto 173!
+          if (best173Dist > 3.2) {
+            moveEntitySmooth(npc, target173.group.position, 4.4, dt, 3.0);
+          }
+          npc.group.rotation.y = Math.atan2(
+            target173.group.position.x - npc.group.position.x,
+            target173.group.position.z - npc.group.position.z
+          );
+          if (npc.chirpCooldown <= 0 && best173Dist <= 14.0 && typeof hasLineOfSight === "function" && hasLineOfSight(npc.group.position, target173.group.position)) {
+            npc.chirpCooldown = 7.0;
+            if (typeof window.npcSpeak === "function") {
+              window.npcSpeak(npc, "*chirp-chirp! (watching 173)*", "#facc15", 2.5, false);
+            }
+          }
+        } else {
+          // Follow player or patrol curiously if no 173 is nearby
+          const playerAlive = typeof isDead === "undefined" || !isDead;
+          const pDist = playerAlive && typeof Player_X !== "undefined"
+            ? Math.hypot(Player_X - npc.group.position.x, Player_Z - npc.group.position.z)
+            : 999;
+          if (playerAlive && pDist <= 14.0) {
+            moveEntitySmooth(npc, { x: Player_X, z: Player_Z }, 3.8, dt, 1.8);
+          }
+        }
+        continue;
+      }
+
+      // -------------------------------------------------------
+      // C. HOSTILE ANOMALIES ATTACK EVERYONE (PLAYER + ALL HUMAN NPCS!)
+      // -------------------------------------------------------
+      if (!isHostileAnomaly(npc)) continue;
+
+      // Check if an SCP-131 Eye Pod is actively staring at SCP-173!
+      if (npc.isSCP && npc.scpType === "scp173") {
+        let watchedBy131 = false;
+        for (let e = 0; e < eyePods.length; e++) {
+          const pod = eyePods[e];
+          const dPod = Math.hypot(npc.group.position.x - pod.group.position.x, npc.group.position.z - pod.group.position.z);
+          if (dPod <= 18.0 && typeof hasLineOfSight === "function" && hasLineOfSight(pod.group.position, npc.group.position)) {
+            watchedBy131 = true;
+            pod.group.rotation.y = Math.atan2(
+              npc.group.position.x - pod.group.position.x,
+              npc.group.position.z - pod.group.position.z
+            );
+            break;
+          }
+        }
+
+        if (watchedBy131) {
+          // Completely frozen by SCP-131's unblinking gaze!
+          npc.path = [];
+          npc.wasObservedLastFrame = true;
+          continue;
+        }
+      }
+
+      // Compare distance to Player vs nearest living human NPC so anomalies hunt everyone
+      const playerAlive = typeof isDead === "undefined" || !isDead;
+      const distToPlayer =
+        playerAlive && typeof Player_X !== "undefined"
+          ? Math.hypot(Player_X - npc.group.position.x, Player_Z - npc.group.position.z)
+          : 9999;
+
+      const nearestNPCInfo = findNearestLivingHumanNPC(npc.group.position, 28.0);
+
+      // If a human NPC is closer than the player, the anomaly chases & attacks that NPC!
+      if (nearestNPCInfo && nearestNPCInfo.dist < distToPlayer) {
+        const victimNPC = nearestNPCInfo.npc;
+        const vDist = nearestNPCInfo.dist;
+
+        const speed =
+          npc.scpType === "scp173"
+            ? 13.5
+            : npc.scpType === "scp096"
+              ? 11.5
+              : npc.scpType === "scp457"
+                ? 3.7
+                : npc.scpType === "scp049"
+                  ? 3.5
+                  : 3.3;
+
+        moveEntitySmooth(npc, victimNPC.group.position, speed, dt, 1.55);
+
+        // SCP-457 thermal aura burns nearby NPCs continuously
+        if (npc.scpType === "scp457" && vDist <= 3.8) {
+          window.damageNPC(victimNPC, 18 * dt, npc, { cause: "SCP-457 thermal aura" });
+        }
+
+        // Melee / lethal touch attacks against NPCs
+        if (vDist <= 1.95 && npc.anomalyAttackTimer <= 0) {
+          if (npc.scpType === "scp173") {
+            npc.anomalyAttackTimer = 1.2;
+            window.damageNPC(victimNPC, 9999, npc, { cause: "SCP-173" });
+          } else if (npc.scpType === "scp096") {
+            npc.anomalyAttackTimer = 1.0;
+            window.damageNPC(victimNPC, 9999, npc, { cause: "SCP-096" });
+          } else if (npc.scpType === "scp049") {
+            npc.anomalyAttackTimer = 1.4;
+            window.damageNPC(victimNPC, 9999, npc, { cause: "SCP-049" });
+            // Immediately cure victim into SCP-049-2 zombie
+            victimNPC.resurrectedBy049 = true;
+            victimNPC.isDead = false;
+            victimNPC.isZombie = true;
+            victimNPC.hostile = true;
+            victimNPC.health = 130;
+            if (victimNPC.group) {
+              victimNPC.group.rotation.z = 0;
+              victimNPC.group.position.y = 0;
+            }
+          } else if (npc.isZombie) {
+            npc.anomalyAttackTimer = 1.5;
+            window.damageNPC(victimNPC, 22, npc, { cause: "SCP-008-1" });
+            if (Math.random() < 0.15) {
+              victimNPC.infected008 = true;
+              victimNPC.infectionTimer = 5.0;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // =========================================================
+  // 5. NPC-VS-NPC & NPC-VS-SCP COMBAT AI (USING damageNPC)
+  // =========================================================
+  function isEnemyPair(npcA, npcB) {
+    if (!npcA || !npcB || npcA === npcB || npcA.isDead || npcB.isDead) return false;
+    if (BENIGN_SCPS.has(npcB.scpType)) return false;
+    if (npcB.isZombie || npcB.isSCP) return true;
+    if (npcA.combatTarget === npcB || npcB.combatTarget === npcA) return true;
+
+    const aSec = SECURITY_FACTIONS.has(npcA.role);
+    const bSec = SECURITY_FACTIONS.has(npcB.role);
+    const aIns = INSURGENT_FACTIONS.has(npcA.role);
+    const bIns = INSURGENT_FACTIONS.has(npcB.role);
+
+    if ((aSec && bIns) || (aIns && bSec)) return true;
+    return false;
+  }
+
+  function updateNPCFactionsAndAttackerAI(dt) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (!Array.isArray(activeNPCs)) return;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isDead) continue;
+
+      if (npc.hitBarkCooldown > 0) npc.hitBarkCooldown = Math.max(0, npc.hitBarkCooldown - dt);
+      if (npc.factionFireCooldown > 0) npc.factionFireCooldown = Math.max(0, npc.factionFireCooldown - dt);
+
+      if (npc.isSCP || npc.isZombie) continue;
+
+      // Clear dead combat target
+      if (npc.combatTarget && typeof npc.combatTarget === "object" && npc.combatTarget.isDead) {
+        npc.combatTarget = null;
+        npc.hostile = false;
+      }
+
+      // Scan for hostile factions, zombies, or active SCPs if no current target
+      if (!npc.combatTarget) {
+        let bestEnemy = null;
+        let bestDist = 22.0;
+
+        for (let j = 0; j < activeNPCs.length; j++) {
+          const cand = activeNPCs[j];
+          if (!isEnemyPair(npc, cand)) continue;
+          if (cand.isSCP && cand.scpType === "scp096" && cand.rageState === "docile") continue;
+          if (cand.isSCP && cand.scpType === "scp173" && cand.isContainedInCell) continue;
+
+          const d = Math.hypot(
+            cand.group.position.x - npc.group.position.x,
+            cand.group.position.z - npc.group.position.z
+          );
+          if (d < bestDist && typeof hasLineOfSight === "function" && hasLineOfSight(npc.group.position, cand.group.position)) {
+            bestDist = d;
+            bestEnemy = cand;
+          }
+        }
+
+        if (bestEnemy) {
+          npc.combatTarget = bestEnemy;
+          npc.hostile = true;
+        }
+      }
+
+      // Engage non-player combatTarget (another NPC, Zombie, or SCP)
+      const target = npc.combatTarget;
+      if (target && typeof target === "object" && !target.isDead && target.group) {
+        const dist = Math.hypot(
+          target.group.position.x - npc.group.position.x,
+          target.group.position.z - npc.group.position.z
+        );
+
+        // If armed with a firearm (Guard / MTF / CI), shoot at the attacker
+        const isArmed = SECURITY_FACTIONS.has(npc.role) || INSURGENT_FACTIONS.has(npc.role);
+        if (isArmed && dist <= 24.0 && typeof hasLineOfSight === "function" && hasLineOfSight(npc.group.position, target.group.position)) {
+          npc.group.rotation.y = Math.atan2(
+            target.group.position.x - npc.group.position.x,
+            target.group.position.z - npc.group.position.z
+          );
+
+          if ((npc.factionFireCooldown || 0) <= 0) {
+            npc.factionFireCooldown = npc.role === "guard" ? 0.85 : 0.45;
+            const start = new THREE.Vector3(npc.group.position.x, 1.38, npc.group.position.z);
+            const end = new THREE.Vector3(target.group.position.x, 1.28, target.group.position.z);
+            drawPooledTracer(start, end, INSURGENT_FACTIONS.has(npc.role) ? 0x22c55e : 0x38bdf8);
+
+            if (typeof window.playGameSound === "function") {
+              window.playGameSound(npc.role === "guard" ? "glock16" : "P90", 0.4);
+            }
+
+            const dmg = npc.role === "guard" ? 22 : 19;
+            window.damageNPC(target, dmg, npc, { weaponName: npc.role === "guard" ? "glock16" : "P90" });
+          }
+        } else if (!isArmed && dist < 12.0) {
+          // Unarmed NPC (Scientist / Class-D) flees from whoever hit them
+          if (typeof findAStarPath === "function" && (!npc.path || npc.path.length === 0)) {
+            const awayX = npc.group.position.x + (npc.group.position.x - target.group.position.x) * 1.5;
+            const awayZ = npc.group.position.z + (npc.group.position.z - target.group.position.z) * 1.5;
+            npc.path = findAStarPath(npc.group.position, new THREE.Vector3(awayX, 0, awayZ));
+            npc.pathIndex = 0;
+          }
+        }
+      }
+    }
+  }
+
+  // =========================================================
+  // 6. CAPTURE-PHASE INPUT LISTENERS (MOUSE, [F], [R], MOBILE)
+  // =========================================================
+  window.addEventListener(
+    "mousedown",
+    function (e) {
+      if (e.button !== 0) return;
+      if (typeof canvas !== "undefined" && document.pointerLockElement !== canvas) return;
+
+      const held =
+        typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+          ? hotbar_items[item_held]
+          : null;
+
+      if (GUN_CONFIG[held]) {
+        e.stopImmediatePropagation();
+        triggerDown = true;
+        window.fireCurrentWeapon();
+      }
+    },
+    true
+  );
+
+  window.addEventListener("mouseup", function (e) {
+    if (e.button === 0) triggerDown = false;
+  });
+
+  window.addEventListener(
+    "keydown",
+    function (e) {
+      if (typeof isDead !== "undefined" && isDead) return;
+      if (typeof isMenuOpen !== "undefined" && isMenuOpen) return;
+      if (typeof isChatOpen !== "undefined" && isChatOpen) return;
+
+      if (e.code === "KeyF") {
+        e.stopImmediatePropagation();
+        if (e.repeat) return;
+        const held =
+          typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+            ? hotbar_items[item_held]
+            : null;
+        if (GUN_CONFIG[held]) {
+          triggerDown = true;
+          window.fireCurrentWeapon();
+        } else if (typeof performMeleeOrUseAction === "function") {
+          performMeleeOrUseAction();
+        }
+      } else if (e.code === "KeyR") {
+        const held =
+          typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+            ? hotbar_items[item_held]
+            : null;
+        if (GUN_CONFIG[held]) {
+          e.stopImmediatePropagation();
+          window.reloadCurrentWeapon();
+        }
+      }
+    },
+    true
+  );
+
+  window.addEventListener("keyup", function (e) {
+    if (e.code === "KeyF") triggerDown = false;
+  });
+
+  // =========================================================
+  // 7. PER-FRAME HOOK (AUTO-FIRE, RELOAD, TRACERS & ANOMALY AI)
+  // =========================================================
+  function updateCombatFrame(dt) {
+    if (gunCooldown > 0) gunCooldown = Math.max(0, gunCooldown - dt);
+
+    if (gunReloadTimer > 0) {
+      gunReloadTimer = Math.max(0, gunReloadTimer - dt);
+      if (gunReloadTimer === 0) {
+        const held =
+          typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+            ? hotbar_items[item_held]
+            : null;
+        const spec = GUN_CONFIG[held];
+        if (spec) {
+          magCounts[held] = spec.magSize;
+          if (typeof window.showStatusToast === "function") {
+            window.showStatusToast(`${spec.label} reloaded!`, "#22c55e");
+          }
+        }
+      }
+    }
+
+    const held =
+      typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+        ? hotbar_items[item_held]
+        : null;
+    const spec = GUN_CONFIG[held];
+
+    if (triggerDown && spec && spec.auto) {
+      window.fireCurrentWeapon();
+    }
+
+    for (let i = 0; i < tracerPool.length; i++) {
+      if (tracerPool[i].life > 0) {
+        tracerPool[i].life -= dt;
+        if (tracerPool[i].life <= 0) {
+          tracerPool[i].line.visible = false;
+        }
+      }
+    }
+
+    // Update Ammo HUD cleanly
+    const ammoHud = document.getElementById("weapon-ammo-hud");
+    if (ammoHud) {
+      if (!spec || (typeof isDead !== "undefined" && isDead)) {
+        ammoHud.style.display = "none";
+      } else {
+        const inMag = magCounts[held] || 0;
+        const reserve = getReserveBullets(spec.ammoType);
+        const displayGun =
+          typeof window.getDisplayItemName === "function" ? window.getDisplayItemName(held) : spec.label;
+        const displayAmmo =
+          typeof window.getDisplayItemName === "function" ? window.getDisplayItemName(spec.ammoType) : spec.ammoType;
+
+        ammoHud.style.display = "block";
+        ammoHud.innerHTML = `
+          <div style="color:#38bdf8;font-weight:bold;">${String(displayGun).toUpperCase()}</div>
+          <div style="font-size:16px;font-weight:bold;margin:2px 0;">
+            ${gunReloadTimer > 0 ? "RELOADING..." : `${inMag} / ${spec.magSize}`}
+          </div>
+          <div style="color:#94a3b8;font-size:11px;">RESERVE (${displayAmmo}): ${reserve} [R]</div>
+        `;
+      }
+    }
+
+    updateAllAnomaliesAndBenignSCPs(dt);
+    updateNPCFactionsAndAttackerAI(dt);
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(updateCombatFrame);
+  }
+})();
