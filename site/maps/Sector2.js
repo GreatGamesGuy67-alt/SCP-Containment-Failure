@@ -1138,7 +1138,7 @@
     // 1. DOUBLE BLAST DOOR AIRLOCK VESTIBULE (X: 24.0 to 30.0, Z: 34.0)
     buildHallSegment(parent, 24.0, 34.0, 30.0, 34.0, MAT.stripeRed, { S: true });
     // North wall of vestibule has the metallic entry door into the Observation Booth (at X = 26.5, Z = 37.2)
-       addWallWithBaseboard(parent, 3.6, HALL_H, 23.6, 37.2, false, MAT.stripeRed, 1);
+    addWallWithBaseboard(parent, 1.5, HALL_H, 24.75, 37.2, false, MAT.stripeRed, 1);
     addWallWithBaseboard(parent, 2.5, HALL_H, 28.75, 37.2, false, MAT.stripeRed, 1);
     addBox(parent, 2.0, 1.65, 0.4, 26.5, HALL_H - 0.825, 37.2, MAT.darkTrim, true);
     buildMetallicRoomDoor(parent, 26.5, 37.2, 0, "173 OBSERVATION BOOTH", "#f59e0b");
@@ -1402,77 +1402,7 @@
 
     buildHallSegment(mapContainer, hw, 34.0, 23.6, 34.0, MAT.stripeRed);
     buildSCP173ChamberAndBooth(mapContainer, 39.0, 34.0);
-    // GrapeGreen Easter egg outside the South wall of the 173 Observation Booth (Z = 43.0)
-    const eggGroup = new THREE.Group();
-    eggGroup.name = "GrapeGreenEasterEgg";
-    eggGroup.position.set(29.1, 0, 44.5);
 
-    // Small ledge so you don't fall through the void while inspecting it
-    addBox(eggGroup, 2.4, 0.25, 2.2, 0, -0.125, -0.3, MAT.darkTrim, true, false);
-
-    // 3D Grape cluster + stem & leaf
-    const grapeMat = new THREE.MeshStandardMaterial({ color: 0x7e22ce, emissive: 0x581c87, emissiveIntensity: 0.28, roughness: 0.25 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x15803d, emissiveIntensity: 0.25, roughness: 0.45 });
-    [
-      [0, 0.28, 0], [-0.09, 0.24, 0.06], [0.09, 0.24, 0.06],
-      [-0.08, 0.24, -0.07], [0.08, 0.24, -0.07], [-0.05, 0.14, 0.04],
-      [0.05, 0.14, 0.04], [0, 0.14, -0.06], [0, 0.06, 0]
-    ].forEach(([gx, gy, gz]) => {
-      const berry = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), grapeMat);
-      berry.position.set(-0.22 + gx, gy, gz);
-      eggGroup.add(berry);
-    });
-    const stem = addCyl(eggGroup, 0.015, 0.02, 0.14, 8, -0.22, 0.38, 0, leafMat, false);
-    stem.rotation.z = 0.2;
-    const leaf = addBox(eggGroup, 0.14, 0.015, 0.09, -0.14, 0.40, 0.02, leafMat, false);
-    leaf.rotation.z = -0.25;
-
-    // Small clipboard next to the grape saying "grapegreen"
-    const board = new THREE.Group();
-    board.position.set(0.24, 0.03, 0.05);
-    board.rotation.y = -0.35;
-    addBox(board, 0.28, 0.02, 0.38, 0, 0, 0, MAT.woodDesk, false);
-    addBox(board, 0.12, 0.035, 0.04, 0, 0.02, -0.16, MAT.chrome, false);
-
-    const pc = document.createElement("canvas");
-    pc.width = 256;
-    pc.height = 340;
-    const pctx = pc.getContext("2d");
-    pctx.fillStyle = "#f8fafc";
-    pctx.fillRect(0, 0, 256, 340);
-    pctx.strokeStyle = "#22c55e";
-    pctx.lineWidth = 8;
-    pctx.strokeRect(8, 8, 240, 324);
-    pctx.fillStyle = "#16a34a";
-    pctx.font = "bold 32px monospace";
-    pctx.textAlign = "center";
-    pctx.fillText("grapegreen", 128, 110);
-    pctx.fillStyle = "#334155";
-    pctx.font = "bold 16px monospace";
-    pctx.fillText("HELLO_its_me // v1.5", 128, 160);
-    pctx.fillStyle = "#7e22ce";
-    pctx.fillText("- Marcus", 128, 210);
-
-    const sheet = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.24, 0.33),
-      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(pc) })
-    );
-    sheet.rotation.x = -Math.PI / 2;
-    sheet.position.set(0, 0.012, 0.01);
-    board.add(sheet);
-    eggGroup.add(board);
-
-    eggGroup.traverse((c) => {
-      if (c.isMesh && c.geometry.parameters?.width !== 2.4) {
-        c.userData.onInteract = () => {
-          if (typeof window.showStatusToast === "function") {
-            window.showStatusToast('🍇 Clipboard: "grapegreen // HELLO_its_me" - Marcus', "#a855f7");
-          }
-        };
-      }
-    });
-
-    parent.add(eggGroup);
     // ---------------------------------------------------------
     // 6. WEST WING -> SECTOR 3 HEAVY CONTAINMENT CHECKPOINT
     // ---------------------------------------------------------
