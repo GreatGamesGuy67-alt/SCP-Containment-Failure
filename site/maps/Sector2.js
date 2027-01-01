@@ -1001,7 +1001,7 @@
     }
   }
 
-  function buildSCP207Chamber(parent, cx, cz) {
+    function buildSCP207Chamber(parent, cx, cz) {
     const w = 12.0;
     const d = 12.0;
     addTiledFloor(parent, w, d, cx, cz, MAT.labFloor, 2.0);
@@ -1009,7 +1009,7 @@
 
     addWallWithBaseboard(parent, w, HALL_H, cx, cz - d / 2, false, MAT.stripeRed, 1);
     addWallWithBaseboard(parent, w, HALL_H, cx, cz + d / 2, false, MAT.stripeRed, -1);
-    // East outer perimeter wall (X = +49.0) houses the in-wall crouch vent entrance at Z = -10.0!
+    // East outer perimeter wall (X = +49.0) houses the in-wall crouch vent entrance at Z = -10.0
     addWallWithCrouchVentOpening(parent, d, HALL_H, cx + w / 2, cz, -10.0, true, MAT.stripeRed, -1, "SCP-207 Perimeter Wall Vent");
 
     // West entry wall facing the East Storage corridor (at cx - w/2 = 37.0)
@@ -1018,17 +1018,70 @@
     addBox(parent, 0.4, 1.65, 2.4, cx - w / 2, HALL_H - 0.825, cz, MAT.darkTrim, true);
     buildMetallicRoomDoor(parent, cx - w / 2, cz, Math.PI / 2, "SCP-207-1 STORAGE", "#ef4444");
 
-    // Glass-Fronted Containment Shelving Unit along North wall
-    addBox(parent, 4.2, 2.2, 1.1, cx, 1.1, cz - 3.2, MAT.baseboardMetal, true);
-    addBox(parent, 4.0, 0.06, 0.95, cx, 0.95, cz - 3.2, MAT.chrome, false);
-    addBox(parent, 4.0, 0.06, 0.95, cx, 1.55, cz - 3.2, MAT.chrome, false);
-    addBox(parent, 4.1, 1.9, 0.05, cx, 1.1, cz - 2.65, MAT.glass, false);
+    // Hollow High-Poly Containment Cabinet along North wall (Z = cz - 3.2) so bottles aren't inside a solid box
+    const cabZ = cz - 3.2;
+    addBox(parent, 4.2, 2.2, 0.12, cx, 1.1, cabZ - 0.49, MAT.baseboardMetal, true);  // Back wall
+    addBox(parent, 0.12, 2.2, 1.1, cx - 2.04, 1.1, cabZ, MAT.baseboardMetal, true);  // Left side
+    addBox(parent, 0.12, 2.2, 1.1, cx + 2.04, 1.1, cabZ, MAT.baseboardMetal, true);  // Right side
+    addBox(parent, 4.2, 0.14, 1.1, cx, 2.13, cabZ, MAT.baseboardMetal, true);        // Top cap
+    addBox(parent, 4.2, 0.35, 1.1, cx, 0.175, cabZ, MAT.baseboardMetal, true);       // Base plinth
+    addBox(parent, 4.0, 0.06, 0.95, cx, 0.95, cabZ, MAT.chrome, false);              // Lower shelf
+    addBox(parent, 4.0, 0.06, 0.95, cx, 1.55, cabZ, MAT.chrome, false);              // Upper shelf
 
-    // 6 SCP-207-1 Cola Bottles across the shelves
+    // Dual Hinged Glass Cabinet Doors using MAT.glass (swing open with [E])
+    const buildGlassCabinetDoor = (hingeX, widthSign) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(hingeX, 1.22, cabZ + 0.54);
+
+      const leafW = 1.96;
+      const leafH = 1.72;
+      const cxOff = widthSign * (leafW / 2);
+
+      // Chrome perimeter frame + handle
+      addBox(pivot, leafW, 0.06, 0.06, cxOff, leafH / 2 - 0.03, 0, MAT.chrome, false);
+      addBox(pivot, leafW, 0.06, 0.06, cxOff, -leafH / 2 + 0.03, 0, MAT.chrome, false);
+      addBox(pivot, 0.06, leafH, 0.06, widthSign * 0.03, 0, 0, MAT.chrome, false);
+      addBox(pivot, 0.06, leafH, 0.06, widthSign * (leafW - 0.03), 0, 0, MAT.chrome, false);
+      addBox(pivot, 0.04, 0.24, 0.08, widthSign * (leafW - 0.14), 0, 0.05, MAT.amberGlow, false, false);
+
+      // Glass pane using MAT.glass (uses glass.png)
+      const glassPane = addBox(pivot, leafW - 0.10, leafH - 0.10, 0.03, cxOff, 0, 0, MAT.glass, true, false);
+      parent.add(pivot);
+      return { pivot, glassPane };
+    };
+
+    const leftCabDoor = buildGlassCabinetDoor(cx - 1.98, 1);
+    const rightCabDoor = buildGlassCabinetDoor(cx + 1.98, -1);
+
+    const cabDoorState = {
+      leftPivot: leftCabDoor.pivot,
+      rightPivot: rightCabDoor.pivot,
+      isOpen: false
+    };
+
+    const toggleCabinetDoors = () => {
+      cabDoorState.isOpen = !cabDoorState.isOpen;
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast(
+          cabDoorState.isOpen ? "SCP-207-1 glass cabinet unlocked and opened." : "SCP-207-1 glass cabinet closed.",
+          "#38bdf8"
+        );
+      }
+    };
+
+    [leftCabDoor.pivot, rightCabDoor.pivot].forEach((p) => {
+      p.traverse((c) => {
+        if (c.isMesh) c.userData.onInteract = toggleCabinetDoors;
+      });
+    });
+
+    sector2Doors.push({ isCabinetDoor: true, state: cabDoorState });
+
+    // 6 SCP-207-1 Cola Bottles across the shelves (accessible once glass doors swing open)
     if (typeof window.summonItem === "function") {
       [-1.3, 0.0, 1.3].forEach((ox) => {
-        window.summonItem("scp-207", cx + ox, 1.04, cz - 3.15);
-        window.summonItem("scp-207", cx + ox, 1.64, cz - 3.15);
+        window.summonItem("scp-207", cx + ox, 1.08, cabZ + 0.05);
+        window.summonItem("scp-207", cx + ox, 1.68, cabZ + 0.05);
       });
     }
   }
@@ -1432,9 +1485,13 @@
     function updateSector2Frame(dt) {
       if (typeof current_map !== "undefined" && current_map !== "Sector2") return;
 
-      for (let i = 0; i < sector2Doors.length; i++) {
+           for (let i = 0; i < sector2Doors.length; i++) {
         const d = sector2Doors[i];
-        if (d.isRoomDoor) {
+        if (d.isCabinetDoor) {
+          const targetAngle = d.state.isOpen ? Math.PI * 0.62 : 0;
+          d.state.leftPivot.rotation.y += (-targetAngle - d.state.leftPivot.rotation.y) * Math.min(1, dt * 8);
+          d.state.rightPivot.rotation.y += (targetAngle - d.state.rightPivot.rotation.y) * Math.min(1, dt * 8);
+        } else if (d.isRoomDoor) {
           const tx = d.state.isOpen ? d.state.openX : d.state.closedX;
           d.state.leafGroup.position.x += (tx - d.state.leafGroup.position.x) * Math.min(1, dt * 7);
         } else {
