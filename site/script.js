@@ -13036,3 +13036,881 @@ if (wi.userData?.isCafeteriaMeal) continue;
     });
   }
 })();
+/*=========================================================/
+/==[ 3-PLAYER PEERJS CO-OP, PROXIMITY VC & CHAT MODULE ]===/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  const MAX_CLIENTS = 2; // 1 Host + 2 Clients = 3 Players max
+  const SYNC_INTERVAL_MS = 50; // 20 Hz state sync
+  const RANDOM_NAMES = ["Subject-409", "Agent-Vance", "Dr-Mercer", "Spec-Keller", "D-9341", "Operative-7"];
+
+  const mp = {
+    mode: "solo", // "solo" | "host" | "client"
+    peer: null,
+    hostId: "",
+    nickname: RANDOM_NAMES[Math.floor(Math.random() * RANDOM_NAMES.length)],
+    hostConn: null,
+    clientConns: new Map(), // peerId -> DataConnection
+    remotePlayers: new Map(), // peerId -> state & 3D rig
+    mediaCalls: new Map(), // peerId -> MediaConnection
+    localMicStream: null,
+    micAnalyser: null,
+    micData: null,
+    pttHeld: false,
+    loudAlertCd: 0,
+    syncTimer: 0,
+    worldState: {
+      deadNPCs: [],
+      pickedItems: [],
+      openedDoors: []
+    }
+  };
+
+  // =========================================================
+  // 1. BROWSER NOTIFICATIONS & IN-GAME CHAT POP-UPS
+  // =========================================================
+  function requestTabNotificationPermission() {
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+  }
+
+  function showIncomingPlayerChatAlert(senderName, text, sectorName) {
+    const tag = sectorName ? ` [${sectorName}]` : "";
+    const formatted = `📻 ${senderName}${tag}: ${text}`;
+
+    // In-game pop-up toast
+    if (typeof window.showStatusToast === "function") {
+      window.showStatusToast(formatted, "#38bdf8");
+    }
+    if (typeof addChatBubbleLog === "function") {
+      addChatBubbleLog(`${senderName}${tag}`, text);
+    }
+
+    // Desktop/Browser notification if player switched tabs or minimized the game
+    if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+      try {
+        new Notification("SCP Containment Failure — Radio", {
+          body: `${senderName}${tag}: ${text}`,
+          silent: false
+        });
+      } catch (e) {}
+    }
+  }
+
+  // =========================================================
+  // 2. REMOTE PLAYER RIG, HELD ITEM, NAMEPLATE & SCP-008 TINT
+  // =========================================================
+  function buildNameplate(nickname, role, hp) {
+    const c = document.createElement("canvas");
+    c.width = 420;
+    c.height = 104;
+    const ctx = c.getContext("2d");
+
+    const draw = (name, r, healthVal, speaking) => {
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.fillStyle = "rgba(9, 13, 22, 0.84)";
+      ctx.strokeStyle = speaking ? "#22c55e" : "#38bdf8";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.roundRect(8, 8, 404, 88, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "bold 26px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(`${speaking ? "🔊 " : ""}${String(name).slice(0, 16)}`, 210, 42);
+
+      ctx.fillStyle = healthVal > 40 ? "#38bdf8" : "#ef4444";
+      ctx.font = "bold 18px monospace";
+      ctx.fillText(`${String(r || "classD").toUpperCase()} | ${Math.ceil(healthVal)} HP`, 210, 74);
+    };
+
+    draw(nickname, role, hp, false);
+    const tex = new THREE.CanvasTexture(c);
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false })
+    );
+    sprite.scale.set(1.9, 0.48, 1);
+    sprite.position.set(0, 2.28, 0);
+    return { sprite, tex, draw };
+  }
+
+  function applySCP008VisualToRig(rig, infected) {
+    if (!rig || !rig.root || rig._last008Tint === infected) return;
+    rig._last008Tint = infected;
+
+    rig.root.traverse((obj) => {
+      if (!obj.isMesh || !obj.material || !obj.material.color) return;
+      const hex = obj.material.color.getHex();
+      const isEye =
+        obj.geometry &&
+        obj.geometry.parameters &&
+        obj.geometry.parameters.width &&
+        obj.geometry.parameters.width < 0.06;
+
+      if (infected) {
+        // Light green skin (0x86efac) + pinkish eyes (0xf472b6)
+        if (hex === 0xf1c27d) {
+          obj.material = obj.material.clone();
+          obj.material.color.setHex(0x86efac);
+        } else if (isEye && (hex === 0x0f172a || hex === 0xdc2626)) {
+          obj.material = new THREE.MeshBasicMaterial({ color: 0xf472b6 });
+        }
+      } else {
+        if (hex === 0x86efac) {
+          obj.material = obj.material.clone();
+          obj.material.color.setHex(0xf1c27d);
+        } else if (isEye && hex === 0xf472b6) {
+          obj.material = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+        }
+      }
+    });
+  }
+
+  function syncRemoteHeldItemMesh(rp, itemName) {
+    const cleanItem = itemName || "fists";
+    if (rp.heldItem === cleanItem) return;
+    rp.heldItem = cleanItem;
+
+    if (!rp.rig || !rp.rig.rightArm || !rp.rig.rightArm.handMesh) return;
+    if (rp.heldMesh && rp.heldMesh.parent) {
+      rp.heldMesh.parent.remove(rp.heldMesh);
+    }
+    rp.heldMesh = null;
+
+    if (cleanItem === "fists") return;
+    const itemFactory =
+      typeof window.createItemMesh === "function"
+        ? window.createItemMesh
+        : typeof createItemMesh === "function"
+          ? createItemMesh
+          : null;
+    if (!itemFactory) return;
+
+    const mesh = itemFactory(cleanItem);
+    mesh.scale.setScalar(0.92);
+    if (cleanItem === "glock16" || cleanItem === "deagle" || cleanItem === "P90") {
+      mesh.rotation.set(Math.PI / 2, 0, 0);
+      mesh.position.set(0, -0.04, 0.08);
+    } else if (cleanItem === "mop" || cleanItem === "axe") {
+      mesh.rotation.set(Math.PI * 0.42, 0, 0);
+      mesh.position.set(0, -0.04, 0.14);
+    } else if (cleanItem.includes("card") || cleanItem === "OmniCard") {
+      mesh.rotation.set(Math.PI / 2, 0, 0);
+      mesh.position.set(0, -0.05, 0.07);
+    } else {
+      mesh.position.set(0, -0.06, 0.05);
+    }
+
+    rp.rig.rightArm.handMesh.add(mesh);
+    rp.heldMesh = mesh;
+  }
+
+  function updateOrCreateRemotePlayer(pkt) {
+    if (!pkt || !pkt.id || typeof scene === "undefined") return;
+    let rp = mp.remotePlayers.get(pkt.id);
+
+    if (!rp || rp.role !== pkt.role || rp.hairStyle !== pkt.hairStyle) {
+      if (rp && rp.rig && rp.rig.root) scene.remove(rp.rig.root);
+
+      const builder =
+        typeof buildDetailedCharacterRig === "function"
+          ? buildDetailedCharacterRig
+          : typeof createCharacterRig === "function"
+            ? createCharacterRig
+            : null;
+      const rig = builder ? builder(pkt.role || "classD", pkt.hairStyle || "short") : { root: new THREE.Group() };
+      const plate = buildNameplate(pkt.nickname || pkt.id.slice(0, 8), pkt.role, pkt.health ?? 100);
+      rig.root.add(plate.sprite);
+      scene.add(rig.root);
+
+      rp = Object.assign(rp || {}, {
+        id: pkt.id,
+        rig: rig,
+        plate: plate,
+        heldItem: null,
+        heldMesh: null,
+        walkPhase: 0
+      });
+      mp.remotePlayers.set(pkt.id, rp);
+    }
+
+    rp.nickname = pkt.nickname || rp.nickname || "Player";
+    rp.role = pkt.role || "classD";
+    rp.hairStyle = pkt.hairStyle || "short";
+    rp.sector = pkt.sector || "CDCZ";
+    rp.x = Number(pkt.x) || 0;
+    rp.y = Number(pkt.y) || 0;
+    rp.z = Number(pkt.z) || 0;
+    rp.dirX = Number(pkt.dirX) || 0;
+    rp.dirY = Number(pkt.dirY) || 0;
+    rp.dirZ = Number(pkt.dirZ) || -1;
+    rp.yaw = Number(pkt.yaw) || 0;
+    rp.pitch = Number(pkt.pitch) || 0;
+    rp.speed = Number(pkt.speed) || 0;
+    rp.health = typeof pkt.health === "number" ? pkt.health : 100;
+    rp.isBlinking = !!pkt.isBlinking;
+    rp.isCrouching = !!pkt.isCrouching;
+    rp.isJumping = !!pkt.isJumping;
+    rp.isSprinting = !!pkt.isSprinting;
+    rp.isHandsUp = !!pkt.isHandsUp;
+    rp.isCuffed = !!pkt.isCuffed;
+    rp.isDead = !!pkt.isDead;
+    rp.scp008Stage = Number(pkt.scp008Stage) || 0;
+    rp.isSpeaking = !!pkt.isSpeaking;
+
+    syncRemoteHeldItemMesh(rp, pkt.heldItem);
+    applySCP008VisualToRig(rp.rig, rp.scp008Stage >= 1);
+
+    if (rp.plate) {
+      rp.plate.draw(rp.nickname, rp.role, rp.health, rp.isSpeaking);
+      rp.plate.tex.needsUpdate = true;
+    }
+  }
+
+  function removeRemotePlayer(id) {
+    const rp = mp.remotePlayers.get(id);
+    if (!rp) return;
+    if (rp.rig && rp.rig.root && typeof scene !== "undefined") scene.remove(rp.rig.root);
+    if (rp.audioEl) rp.audioEl.srcObject = null;
+    mp.remotePlayers.delete(id);
+    mp.clientConns.delete(id);
+    mp.mediaCalls.delete(id);
+    refreshStartMenuMPStatus();
+  }
+
+  // =========================================================
+  // 3. LOCAL PLAYER STATE PACKET (INCLUDES HELD ITEM & LOOK DIR)
+  // =========================================================
+  const _lookVec = new THREE.Vector3();
+
+  function buildLocalStatePacket() {
+    if (typeof camera !== "undefined" && camera) {
+      camera.getWorldDirection(_lookVec);
+    }
+    const blinkEl = document.getElementById("blink-overlay");
+    const blinking =
+      (blinkEl && parseFloat(blinkEl.style.opacity || "0") > 0.4) ||
+      (typeof blink_timer !== "undefined" && blink_timer <= 180);
+
+    const scp008 = Array.isArray(active_effects)
+      ? active_effects.find((e) => e.name === "Scp008")
+      : null;
+
+    const heldItem =
+      typeof hotbar_items !== "undefined" && typeof item_held !== "undefined"
+        ? hotbar_items[item_held] || "fists"
+        : "fists";
+
+    const forward = (keysPressed?.["KeyW"] ? 1 : 0) - (keysPressed?.["KeyS"] ? 1 : 0);
+    const strafe = (keysPressed?.["KeyD"] ? 1 : 0) - (keysPressed?.["KeyA"] ? 1 : 0);
+    const moving = forward !== 0 || strafe !== 0;
+    const sprinting = !!(keysPressed?.["ShiftLeft"] || keysPressed?.["ShiftRight"]) && forward > 0 && !isCrouching;
+    const curSpeed = !moving ? 0 : isCrouching ? 2.1 : sprinting ? 6.9 : 4.4;
+
+    return {
+      type: "player_state",
+      id: mp.peer ? mp.peer.id : "local",
+      nickname: mp.nickname,
+      role: typeof Player !== "undefined" ? Player : "classD",
+      hairStyle: typeof saveData !== "undefined" ? saveData.hairStyle : "short",
+      sector: typeof current_map !== "undefined" ? current_map : "CDCZ",
+      x: typeof Player_X !== "undefined" ? Player_X : 0,
+      y: typeof Player_Y !== "undefined" ? Player_Y : 0,
+      z: typeof Player_Z !== "undefined" ? Player_Z : 0,
+      dirX: _lookVec.x,
+      dirY: _lookVec.y,
+      dirZ: _lookVec.z,
+      yaw: typeof Player_Yaw !== "undefined" ? Player_Yaw : 0,
+      pitch: typeof Player_Pitch !== "undefined" ? Player_Pitch : 0,
+      speed: curSpeed,
+      health: typeof health !== "undefined" ? health : 100,
+      isBlinking: blinking,
+      isCrouching: typeof isCrouching !== "undefined" ? isCrouching : false,
+      isJumping: typeof isGrounded !== "undefined" ? !isGrounded : false,
+      isSprinting: sprinting,
+      isHandsUp: typeof window.isHandsUp !== "undefined" ? !!window.isHandsUp : false,
+      isCuffed: !!document.getElementById("arrest-status-banner")?.style.display && document.getElementById("arrest-status-banner").style.display !== "none",
+      isDead: typeof isDead !== "undefined" ? isDead : false,
+      scp008Stage: scp008 ? scp008.stage : 0,
+      heldItem: heldItem,
+      isSpeaking: mp.pttHeld
+    };
+  }
+
+  // =========================================================
+  // 4. PERSISTENT WORLD & DEATHS UNTIL ALL PLAYERS LEAVE
+  // =========================================================
+  function applyWorldSync(ws) {
+    if (!ws) return;
+    mp.worldState = ws;
+
+    if (Array.isArray(ws.deadNPCs) && window.deadNPCRegistry) {
+      ws.deadNPCs.forEach(([key, rec]) => {
+        window.deadNPCRegistry.set(key, rec);
+      });
+    }
+
+    if (Array.isArray(ws.pickedItems) && Array.isArray(window.worldItems) && typeof mapContainer !== "undefined") {
+      for (let i = window.worldItems.length - 1; i >= 0; i--) {
+        const wi = window.worldItems[i];
+        const sig = `${current_map}:${wi.userData?.itemName}:${wi.position.x.toFixed(1)},${wi.position.z.toFixed(1)}`;
+        if (ws.pickedItems.includes(sig)) {
+          mapContainer.remove(wi);
+          window.worldItems.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  function broadcastData(pkt) {
+    if (mp.mode === "host") {
+      mp.clientConns.forEach((c) => {
+        if (c.open) c.send(pkt);
+      });
+    } else if (mp.mode === "client" && mp.hostConn && mp.hostConn.open) {
+      mp.hostConn.send(pkt);
+    }
+  }
+
+  function onReceivePacket(senderId, pkt) {
+    if (!pkt || typeof pkt !== "object") return;
+
+    if (pkt.type === "player_state") {
+      pkt.id = pkt.id || senderId;
+      updateOrCreateRemotePlayer(pkt);
+      if (mp.mode === "host") {
+        mp.clientConns.forEach((c, otherId) => {
+          if (otherId !== senderId && c.open) c.send(pkt);
+        });
+      }
+    } else if (pkt.type === "player_chat") {
+      showIncomingPlayerChatAlert(pkt.sender, pkt.text, pkt.sector);
+      if (mp.mode === "host") {
+        mp.clientConns.forEach((c, otherId) => {
+          if (otherId !== senderId && c.open) c.send(pkt);
+        });
+      }
+    } else if (pkt.type === "world_sync") {
+      applyWorldSync(pkt.worldState);
+    } else if (pkt.type === "npc_killed") {
+      if (window.deadNPCRegistry) {
+        window.deadNPCRegistry.set(pkt.key, pkt.record);
+      }
+      if (mp.mode === "host") {
+        mp.worldState.deadNPCs = Array.from(window.deadNPCRegistry.entries());
+        broadcastData({ type: "world_sync", worldState: mp.worldState });
+      }
+    }
+  }
+
+  // Hook defeatNPC so kills stay persistent across the session until everyone leaves
+  if (typeof window.defeatNPC === "function") {
+    const origDefeat = window.defeatNPC;
+    window.defeatNPC = function (npc) {
+      const res = origDefeat.apply(this, arguments);
+      if (mp.mode !== "solo" && npc && npc.id && window.deadNPCRegistry) {
+        const key = `${current_map}::${String(npc.id).trim()}`;
+        const rec = window.deadNPCRegistry.get(key);
+        if (rec) {
+          broadcastData({ type: "npc_killed", key, record: rec });
+        }
+      }
+      return res;
+    };
+  }
+
+  // Keep deadNPCRegistry intact on respawn when in multiplayer mode
+  if (typeof window.respawnPlayer === "function") {
+    const origRespawn = window.respawnPlayer;
+    window.respawnPlayer = function () {
+      const backup = window.deadNPCRegistry ? new Map(window.deadNPCRegistry) : null;
+      const res = origRespawn.apply(this, arguments);
+      if (mp.mode !== "solo" && backup && window.deadNPCRegistry) {
+        backup.forEach((v, k) => window.deadNPCRegistry.set(k, v));
+      }
+      return res;
+    };
+  }
+
+  // =========================================================
+  // 5. [V] PROXIMITY VOICE CHAT + LOUDNESS DETECTION
+  // =========================================================
+  async function ensureMicReady() {
+    if (mp.localMicStream) return mp.localMicStream;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true }
+      });
+      stream.getAudioTracks().forEach((t) => (t.enabled = mp.pttHeld));
+
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AC();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+
+      mp.localMicStream = stream;
+      mp.micAnalyser = analyser;
+      mp.micData = new Uint8Array(analyser.frequencyBinCount);
+      return stream;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function bindRemoteVoiceAudio(peerId, stream) {
+    let rp = mp.remotePlayers.get(peerId);
+    if (!rp) {
+      updateOrCreateRemotePlayer({ id: peerId, nickname: peerId.slice(0, 8), role: "classD" });
+      rp = mp.remotePlayers.get(peerId);
+    }
+    const audio = new Audio();
+    audio.srcObject = stream;
+    audio.autoplay = true;
+    rp.audioEl = audio;
+  }
+
+  async function dialPeerVoice(targetId) {
+    if (!mp.peer || mp.mediaCalls.has(targetId)) return;
+    const stream = await ensureMicReady();
+    if (!stream) return;
+    const call = mp.peer.call(targetId, stream);
+    if (!call) return;
+    mp.mediaCalls.set(targetId, call);
+    call.on("stream", (remoteStream) => bindRemoteVoiceAudio(targetId, remoteStream));
+  }
+
+  window.addEventListener("keydown", async (e) => {
+    if (e.code === "KeyV" && !e.repeat) {
+      if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+      await ensureMicReady();
+      mp.pttHeld = true;
+      if (mp.localMicStream) {
+        mp.localMicStream.getAudioTracks().forEach((t) => (t.enabled = true));
+      }
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "KeyV") {
+      mp.pttHeld = false;
+      if (mp.localMicStream) {
+        mp.localMicStream.getAudioTracks().forEach((t) => (t.enabled = false));
+      }
+    }
+  });
+
+  // =========================================================
+  // 6. HOST / JOIN PEERJS SESSION & HOST MIGRATION
+  // =========================================================
+  function disconnectMP() {
+    mp.clientConns.forEach((c) => c.close());
+    mp.clientConns.clear();
+    if (mp.hostConn) mp.hostConn.close();
+    mp.hostConn = null;
+    mp.mediaCalls.forEach((call) => call.close());
+    mp.mediaCalls.clear();
+    mp.remotePlayers.forEach((_, id) => removeRemotePlayer(id));
+    if (mp.peer) mp.peer.destroy();
+    mp.peer = null;
+    mp.mode = "solo";
+    mp.hostId = "";
+    refreshStartMenuMPStatus();
+  }
+
+  window.startMultiplayerHost = async function (customHostId, nickInput) {
+    if (typeof window.Peer === "undefined") return;
+    disconnectMP();
+    requestTabNotificationPermission();
+    mp.nickname = (nickInput || mp.nickname).trim() || mp.nickname;
+
+    const cleanId =
+      String(customHostId || "").trim().replace(/[^A-Za-z0-9_-]/g, "") ||
+      `SITE19-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const peer = new window.Peer(cleanId);
+    mp.peer = peer;
+    mp.mode = "host";
+    mp.hostId = cleanId;
+    await ensureMicReady();
+
+    peer.on("open", (id) => {
+      mp.hostId = id;
+      refreshStartMenuMPStatus();
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast(`🌐 Hosting Room: ${id} (Max 3 Players)`, "#22c55e");
+      }
+    });
+
+    peer.on("connection", (conn) => {
+      if (mp.clientConns.size >= MAX_CLIENTS) {
+        conn.on("open", () => {
+          conn.send({ type: "room_full" });
+          setTimeout(() => conn.close(), 120);
+        });
+        return;
+      }
+
+      conn.on("open", () => {
+        mp.clientConns.set(conn.peer, conn);
+        refreshStartMenuMPStatus();
+        conn.send(buildLocalStatePacket());
+        if (window.deadNPCRegistry) {
+          mp.worldState.deadNPCs = Array.from(window.deadNPCRegistry.entries());
+        }
+        conn.send({ type: "world_sync", worldState: mp.worldState });
+        dialPeerVoice(conn.peer);
+      });
+
+      conn.on("data", (data) => onReceivePacket(conn.peer, data));
+      conn.on("close", () => removeRemotePlayer(conn.peer));
+    });
+
+    peer.on("call", async (call) => {
+      const stream = await ensureMicReady();
+      call.answer(stream || undefined);
+      mp.mediaCalls.set(call.peer, call);
+      call.on("stream", (remoteStream) => bindRemoteVoiceAudio(call.peer, remoteStream));
+    });
+  };
+
+  window.joinMultiplayerHost = async function (targetHostId, nickInput) {
+    if (typeof window.Peer === "undefined") return;
+    const cleanId = String(targetHostId || "").trim();
+    if (!cleanId) return;
+
+    disconnectMP();
+    requestTabNotificationPermission();
+    mp.nickname = (nickInput || mp.nickname).trim() || mp.nickname;
+
+    const peer = new window.Peer();
+    mp.peer = peer;
+    mp.mode = "client";
+    mp.hostId = cleanId;
+    await ensureMicReady();
+
+    peer.on("open", () => {
+      const conn = peer.connect(cleanId, { reliable: true });
+      mp.hostConn = conn;
+
+      conn.on("open", () => {
+        conn.send(buildLocalStatePacket());
+        refreshStartMenuMPStatus();
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast(`🔗 Joined ${cleanId}!`, "#22c55e");
+        }
+      });
+
+      conn.on("data", (data) => {
+        if (data && data.type === "room_full") {
+          if (typeof window.showStatusToast === "function") {
+            window.showStatusToast("❌ Room Full (3/3 Players).", "#ef4444");
+          }
+          disconnectMP();
+          return;
+        }
+        onReceivePacket(cleanId, data);
+      });
+
+      conn.on("close", () => {
+        // Automatic Host Migration if the original Host leaves while players remain
+        const remainingIds = [mp.peer.id, ...Array.from(mp.remotePlayers.keys())].sort();
+        if (remainingIds[0] === mp.peer.id) {
+          setTimeout(() => {
+            window.startMultiplayerHost(cleanId, mp.nickname);
+          }, 1200);
+        } else {
+          setTimeout(() => {
+            window.joinMultiplayerHost(cleanId, mp.nickname);
+          }, 2200);
+        }
+      });
+    });
+
+    peer.on("call", async (call) => {
+      const stream = await ensureMicReady();
+      call.answer(stream || undefined);
+      mp.mediaCalls.set(call.peer, call);
+      call.on("stream", (remoteStream) => bindRemoteVoiceAudio(call.peer, remoteStream));
+    });
+  };
+
+  // =========================================================
+  // 7. START MENU INTEGRATION (SINGLE-PLAYER / LAN MULTIPLAYER)
+  // =========================================================
+  function injectStartMenuMultiplayerBar() {
+    const modal = document.getElementById("role-selector-modal");
+    if (!modal || modal.style.display === "none") return;
+    const card = modal.firstElementChild;
+    if (!card || document.getElementById("mp-start-panel")) return;
+
+    const panel = document.createElement("div");
+    panel.id = "mp-start-panel";
+    panel.style.cssText =
+      "background:#1e293b;border:1px solid #38bdf8;border-radius:8px;padding:12px;margin-bottom:14px;font-family:monospace;";
+
+    panel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong style="color:#38bdf8;font-size:13px;">GAME MODE & 3-PLAYER LAN / CO-OP</strong>
+        <span id="mp-start-status" style="font-size:11px;color:#22c55e;">SOLO (1/1)</span>
+      </div>
+      <div style="display:flex;gap:6px;margin-bottom:8px;">
+        <button id="mp-mode-solo-btn" type="button" style="flex:1;padding:6px;border-radius:6px;border:none;font-weight:bold;cursor:pointer;background:#38bdf8;color:#082f49;">Single-Player</button>
+        <button id="mp-mode-lan-btn" type="button" style="flex:1;padding:6px;border-radius:6px;border:none;font-weight:bold;cursor:pointer;background:#0f172a;color:#cbd5e1;">LAN Multiplayer (3P)</button>
+      </div>
+      <div id="mp-lan-controls" style="display:none;flex-direction:column;gap:8px;">
+        <div style="display:flex;gap:6px;">
+          <input id="mp-nick-field" type="text" value="${mp.nickname}" placeholder="Nickname" maxlength="16" style="flex:1;background:#0f172a;border:1px solid #475569;color:#fff;padding:6px;border-radius:6px;font-family:monospace;" />
+          <input id="mp-hostid-field" type="text" value="${mp.hostId}" placeholder="host_ID (e.g. SITE19-101)" style="flex:1.2;background:#0f172a;border:1px solid #475569;color:#facc15;padding:6px;border-radius:6px;font-family:monospace;" />
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button id="mp-host-start-btn" type="button" style="flex:1;background:#22c55e;color:#052e16;border:none;padding:7px;border-radius:6px;font-weight:bold;cursor:pointer;">Host Room</button>
+          <button id="mp-join-start-btn" type="button" style="flex:1;background:#0284c7;color:#fff;border:none;padding:7px;border-radius:6px;font-weight:bold;cursor:pointer;">Join host_ID</button>
+        </div>
+      </div>
+    `;
+
+    card.insertBefore(panel, card.children[1] || null);
+
+    const soloBtn = panel.querySelector("#mp-mode-solo-btn");
+    const lanBtn = panel.querySelector("#mp-mode-lan-btn");
+    const lanControls = panel.querySelector("#mp-lan-controls");
+    const nickField = panel.querySelector("#mp-nick-field");
+    const hostIdField = panel.querySelector("#mp-hostid-field");
+
+    if (mp.mode !== "solo") {
+      lanControls.style.display = "flex";
+      lanBtn.style.background = "#38bdf8";
+      lanBtn.style.color = "#082f49";
+      soloBtn.style.background = "#0f172a";
+      soloBtn.style.color = "#cbd5e1";
+    }
+
+    soloBtn.onclick = () => {
+      disconnectMP();
+      lanControls.style.display = "none";
+      soloBtn.style.background = "#38bdf8";
+      soloBtn.style.color = "#082f49";
+      lanBtn.style.background = "#0f172a";
+      lanBtn.style.color = "#cbd5e1";
+    };
+
+    lanBtn.onclick = () => {
+      lanControls.style.display = "flex";
+      lanBtn.style.background = "#38bdf8";
+      lanBtn.style.color = "#082f49";
+      soloBtn.style.background = "#0f172a";
+      soloBtn.style.color = "#cbd5e1";
+    };
+
+    panel.querySelector("#mp-host-start-btn").onclick = () => {
+      window.startMultiplayerHost(hostIdField.value, nickField.value);
+      setTimeout(() => {
+        if (hostIdField) hostIdField.value = mp.hostId;
+      }, 150);
+    };
+
+    panel.querySelector("#mp-join-start-btn").onclick = () => {
+      window.joinMultiplayerHost(hostIdField.value, nickField.value);
+    };
+
+    refreshStartMenuMPStatus();
+  }
+
+  function refreshStartMenuMPStatus() {
+    const st = document.getElementById("mp-start-status");
+    const field = document.getElementById("mp-hostid-field");
+    if (field && mp.hostId && !field.value) field.value = mp.hostId;
+    if (st) {
+      const count = mp.mode === "solo" ? 1 : mp.remotePlayers.size + 1;
+      st.textContent =
+        mp.mode === "solo"
+          ? "SOLO (1/1)"
+          : `${mp.mode.toUpperCase()} | ID: ${mp.hostId} (${count}/3 Players)`;
+    }
+  }
+
+  // =========================================================
+  // 8. DUAL CHAT IN [T] MODAL (NEAREST NPC OR PLAYER RADIO)
+  // =========================================================
+  function enhanceChatModalForPlayers() {
+    const chatModal = document.getElementById("npc-chat-modal");
+    const sendBtn = document.getElementById("npc-chat-send");
+    const input = document.getElementById("npc-chat-input");
+    if (!chatModal || !sendBtn || !input || document.getElementById("chat-target-select")) return;
+
+    const select = document.createElement("select");
+    select.id = "chat-target-select";
+    select.style.cssText =
+      "background:#1e293b;color:#38bdf8;border:1px solid #38bdf8;border-radius:6px;padding:4px 6px;font-family:monospace;font-size:11px;";
+    select.innerHTML = `
+      <option value="npc">Nearest NPC</option>
+      <option value="players">All Players (Radio)</option>
+    `;
+    sendBtn.parentElement.insertBefore(select, input);
+
+    const prevSend = sendBtn.onclick;
+    const handleUnifiedSend = () => {
+      const text = input.value.trim();
+      if (!text) return;
+
+      if (select.value === "players" || mp.mode !== "solo") {
+        if (select.value === "players") {
+          input.value = "";
+          showIncomingPlayerChatAlert(mp.nickname, text, current_map);
+          broadcastData({
+            type: "player_chat",
+            sender: mp.nickname,
+            sector: current_map,
+            text: text
+          });
+          return;
+        }
+      }
+      if (prevSend) prevSend();
+    };
+
+    sendBtn.onclick = handleUnifiedSend;
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") handleUnifiedSend();
+      if (e.key === "Escape" && typeof window.closeNPCChat === "function") window.closeNPCChat();
+    };
+  }
+
+  // Allow pressing [T] even if no NPC is nearby so players can chat with teammates
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "KeyT" && mp.mode !== "solo" && !isDead && !isMenuOpen && !isChatOpen) {
+      const modal = document.getElementById("npc-chat-modal");
+      const title = document.getElementById("npc-chat-title");
+      const input = document.getElementById("npc-chat-input");
+      if (modal && title && input) {
+        enhanceChatModalForPlayers();
+        const sel = document.getElementById("chat-target-select");
+        if (sel) sel.value = "players";
+        title.textContent = `SQUAD RADIO // ${mp.hostId}`;
+        modal.style.display = "flex";
+        isChatOpen = true;
+        if (document.pointerLockElement) document.exitPointerLock();
+        setTimeout(() => input.focus(), 30);
+      }
+    }
+  });
+
+  // =========================================================
+  // 9. PER-FRAME SYNC, REMOTE POSES, SECTOR HIDING & VOICE LOUDNESS
+  // =========================================================
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(function (dt) {
+      injectStartMenuMultiplayerBar();
+      enhanceChatModalForPlayers();
+
+      if (mp.loudAlertCd > 0) mp.loudAlertCd = Math.max(0, mp.loudAlertCd - dt);
+      if (mp.mode === "solo") return;
+
+      // 1. Sample mic loudness while holding [V] (loud shouts alert nearby Guards/SCPs)
+      let currentLoudness = 0;
+      if (mp.pttHeld && mp.micAnalyser && mp.micData) {
+        mp.micAnalyser.getByteFrequencyData(mp.micData);
+        let sum = 0;
+        for (let i = 0; i < mp.micData.length; i++) sum += mp.micData[i];
+        currentLoudness = Math.min(1, sum / mp.micData.length / 95);
+
+        if (currentLoudness >= 0.65 && mp.loudAlertCd <= 0 && Array.isArray(activeNPCs)) {
+          mp.loudAlertCd = 4.5;
+          for (let i = 0; i < activeNPCs.length; i++) {
+            const n = activeNPCs[i];
+            if (!n || n.isDead || !n.group) continue;
+            const d = Math.hypot(n.group.position.x - Player_X, n.group.position.z - Player_Z);
+            if (d <= 22.0 && typeof findAStarPath === "function") {
+              if (n.isSCP && n.scpType === "scp096" && n.rageState === "docile") continue;
+              n.path = findAStarPath(n.group.position, new THREE.Vector3(Player_X, 0, Player_Z));
+              n.pathIndex = 0;
+            }
+          }
+        }
+      }
+
+      // 2. Broadcast local player state (including heldItem, look vector, poses, 008 stage) at 20 Hz
+      mp.syncTimer += dt * 1000;
+      if (mp.syncTimer >= SYNC_INTERVAL_MS) {
+        mp.syncTimer = 0;
+        const pkt = buildLocalStatePacket();
+        pkt.loudness = currentLoudness;
+        broadcastData(pkt);
+      }
+
+      // 3. Update remote player rigs, poses, sector visibility & proximity voice chat
+      const mySector = typeof current_map !== "undefined" ? current_map : "CDCZ";
+      const myX = typeof Player_X !== "undefined" ? Player_X : 0;
+      const myZ = typeof Player_Z !== "undefined" ? Player_Z : 0;
+
+      mp.remotePlayers.forEach((rp) => {
+        if (!rp.rig || !rp.rig.root) return;
+
+        // Hide remote players in different sectors and mute their proximity voice
+        const sameSector = rp.sector === mySector;
+        rp.rig.root.visible = sameSector;
+
+        if (!sameSector) {
+          if (rp.audioEl) rp.audioEl.volume = 0;
+          return;
+        }
+
+        const root = rp.rig.root;
+        root.position.x += (rp.x - root.position.x) * Math.min(1, dt * 15);
+        root.position.y += (rp.y - root.position.y) * Math.min(1, dt * 15);
+        root.position.z += (rp.z - root.position.z) * Math.min(1, dt * 15);
+        root.rotation.y = rp.yaw + Math.PI;
+        root.rotation.z = rp.isDead ? Math.PI / 2 : 0;
+        root.scale.y = rp.isCrouching ? 0.62 : 1.0;
+
+        if (rp.rig.head) {
+          rp.rig.head.rotation.x = -rp.pitch * 0.65;
+        }
+
+        // Leg animations (sprint, walk, jump, crouch)
+        if (rp.rig.leftLeg && rp.rig.rightLeg) {
+          if (rp.isJumping) {
+            rp.rig.leftLeg.hip.rotation.x = -0.45;
+            rp.rig.rightLeg.hip.rotation.x = 0.25;
+          } else if (rp.speed > 0.1) {
+            rp.walkPhase += dt * rp.speed * 2.6;
+            const swing = Math.sin(rp.walkPhase) * (rp.isSprinting ? 0.72 : 0.48);
+            rp.rig.leftLeg.hip.rotation.x = swing;
+            rp.rig.rightLeg.hip.rotation.x = -swing;
+          } else {
+            rp.rig.leftLeg.hip.rotation.x = 0;
+            rp.rig.rightLeg.hip.rotation.x = 0;
+          }
+        }
+
+        // Arm animations (hands-up, cuffed, holding firearm/item, sprint swing)
+        if (rp.rig.leftArm && rp.rig.rightArm) {
+          if (rp.isHandsUp) {
+            rp.rig.leftArm.shoulder.rotation.x = Math.PI * 0.88;
+            rp.rig.rightArm.shoulder.rotation.x = Math.PI * 0.88;
+          } else if (rp.isCuffed) {
+            rp.rig.leftArm.shoulder.rotation.x = -0.55;
+            rp.rig.rightArm.shoulder.rotation.x = -0.55;
+          } else {
+            const hasGun = ["glock16", "deagle", "P90"].includes(rp.heldItem);
+            rp.rig.rightArm.shoulder.rotation.x = hasGun ? -Math.PI * 0.46 : rp.heldItem !== "fists" ? -0.35 : 0;
+          }
+        }
+
+        // Proximity voice volume attenuation (full <= 3.5m, fades to 0 at 22m)
+        if (rp.audioEl) {
+          const dist = Math.hypot(rp.x - myX, rp.z - myZ);
+          rp.audioEl.volume = Math.max(0, Math.min(1, 1 - (dist - 3.5) / 18.5));
+        }
+      });
+    });
+  }
+})();
