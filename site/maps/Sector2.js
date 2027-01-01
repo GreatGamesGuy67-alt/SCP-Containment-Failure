@@ -1263,7 +1263,8 @@ function updatePlayerMovement(dt) {
   // SCP-008 Stages 4-5 movement slowdown from severe infection
   const scp008 = active_effects.find((e) => e.name === "Scp008");
   const infectionSlow = scp008 && scp008.stage >= 4 ? 0.65 : 1.0;
-
+const scp207Count = active_effects.filter((e) => e.name === "SCP-207_Boost").length;
+const colaBoost = scp207Count > 0 ? 1.0 + Math.min(0.75, scp207Count * 0.35) : 1.0;
   const forward = (keysPressed["KeyW"] ? 1 : 0) - (keysPressed["KeyS"] ? 1 : 0);
   const strafe = (keysPressed["KeyD"] ? 1 : 0) - (keysPressed["KeyA"] ? 1 : 0);
   const wantsSprint =
