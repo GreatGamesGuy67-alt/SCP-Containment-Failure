@@ -18,6 +18,7 @@ const PRECACHE_URLS = [
   "./site/maps/Sector1.js",
   "./site/maps/Sector2.js",
   "./site/maps/elevator.js",
+  "assets/grate_catwalk.png",
   "./assets/ceiling.png"
 ];
 
