@@ -1138,7 +1138,7 @@
         }
         setTimeout(() => {
           if (typeof window.SwitchSector === "function") {
-            window.SwitchSector("Sector4", 0, 0, 0, 0);
+            window.SwitchSector("O5_wing", 0, 0, 0, 0);
           }
         }, 950);
       }
