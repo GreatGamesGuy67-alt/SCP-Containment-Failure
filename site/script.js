@@ -14439,7 +14439,7 @@ if (wi.userData?.isCafeteriaMeal) continue;
       if (!zones) return;
 
       const outsideAllFloorsAndVents = !isPlayerInsideAnyWalkableZone(zones);
-      const fellIntoVoid = Player_Y < -2.0 || Player_Y > 14.0;
+      const fellIntoVoid = Player_Y < -2.0 || Player_Y > 45.0;
 
       if (outsideAllFloorsAndVents || fellIntoVoid) {
         oobGraceTimer += dt;
