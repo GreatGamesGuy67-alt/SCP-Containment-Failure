@@ -2,7 +2,7 @@
 /*=========[ SERVICE WORKER: SITE-19 SCP 3D PWA ]==========*/
 /*=========================================================*/
 
-const CACHE_NAME = "site19-scp-cache-v3";
+const CACHE_NAME = "site19-scp-cache-v4";
 
 // Core files at root, site/, assets/, and external_/ to pre-cache
 const PRECACHE_URLS = [
@@ -17,6 +17,7 @@ const PRECACHE_URLS = [
   "./site/maps/CDCZ.js",
   "./site/maps/Sector1.js",
   "./site/maps/Sector2.js",
+  "./site/maps/elevator.js",
   "./assets/ceiling.png"
 ];
 
