@@ -116,6 +116,7 @@ Click the **`⚙️`** icon next to the top-right platform switcher to customize
 - [x] **Site-19 Heavy Transit Elevator:** Interactive vertical transit lift with a floor-selector console (`[E]`) connecting **Sector 2** and **Sector 3 (MCZ)** with an animated exterior shaft.
 - [ ] **Sector 3 (Medium Containment Zone - MCZ):** Medium-threat anomaly containment chambers and transit corridors.
 - [ ] **Sector 4 (Heavy Containment Zone - HCZ):** High-security containment wing for heavy anomalies.
-- [ ] **O5 Command Wing (`O5_wing`):** Executive Site-19 high-command offices and override terminals.- [ ] **Surface Perimeter (`outside` / `outside_earth`):** Exterior escape gates, helipad extraction, and anomaly zones.
+- [ ] **O5 Command Wing (`O5_wing`):** Executive Site-19 high-command offices and override terminals.
+- [ ] **Surface Perimeter (`outside` / `outside_earth`):** Exterior escape gates, helipad extraction, and anomaly zones.
 
 
