@@ -119,4 +119,25 @@ Click the **`⚙️`** icon next to the top-right platform switcher to customize
 - [ ] **O5 Command Wing (`O5_wing`):** Executive Site-19 high-command offices and override terminals.
 - [ ] **Surface Perimeter (`outside` / `outside_earth`):** Exterior escape gates, helipad extraction, and anomaly zones.
 
+---
 
+## Role Spawn Sectors
+
+| Role | Unlock Level | Starting Sector |
+| :--- | :---: | :--- |
+| **Class-D Personnel** (`classD`) | Lvl 0 | `CDCZ` (Class-D Containment Zone) |
+| **Civilian** (`civilian`) | Lvl 0 | `outside` (Surface Perimeter) |
+| **Foundation Scientist** (`scientest`) | Lvl 2 | `Sector2` (Research Labs) |
+| **Facility Security Guard** (`guard`) | Lvl 3 | `Sector1` (LCZ Security Checkpoint) |
+| **MTF Operative** (`MTF`) | Lvl 5 | `Sector2` (MTF Staging & Armory) |
+| **MTF Beta-7 (Maz Hatters)** (`beta7`) | Lvl 7 | `Sector3` (Medium Containment Zone) |
+| **MTF Nu-7 (Hammer Down)** (`NU-7`) | Lvl 9 | `Sector4` (Heavy Containment Zone) |
+| **MTF Epsilon-11 (Nine-Tailed Fox)** (`epsillion11`) | Lvl 12 | `elevator` (Site-19 Transit Lift) |
+| **Chaos Insurgency** (`CI`) | Lvl 14 | `outside` (Surface Forest Breach) |
+| **CI Delta Command** (`deltacommand`) | Lvl 18 | `outside` (Surface CI Forward Camp) |
+| **GOC Strike Team** (`GOC`) | Lvl 20 | `outside` (Surface Drop Zone) |
+| **MTF Alpha-1 (Red Right Hand)** (`aplha1`) | Lvl 24 | `O5_wing` (Executive Guard Post) |
+| **Site Director** (`SiD`) | Lvl 28 | `O5_wing` (Director's Office) |
+| **Ethics Committee** (`EC`) | Lvl 30 | `O5_wing` (Ethics Chamber) |
+| **GOC Council of 108** (`council108`) | Lvl 32 | `outside` (GOC Command Helipad) |
+| **O5 Council Member** (`O5`) | Lvl 35 | `O5_wing` (O5 Inner Sanctum) |
