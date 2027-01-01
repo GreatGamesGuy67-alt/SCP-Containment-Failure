@@ -66,7 +66,9 @@ Click the **`⚙️`** icon next to the top-right platform switcher to customize
 | **📡 Simulation Distance** | `10m – 80m` | Hides and pauses idle NPCs and distant world items beyond the selected radius for smoother performance while keeping active pursuers alert. |
 | **🖥️ Quality / Performance** | `1 – 5` | Scales from **1 - Potato (Shadows OFF)** and **2 - Low (Rough Static Shadows)** up to **3 - Medium**, **4 - High (Soft Shadows)**, and **5 - Ultra (Full Quality Soft Shadows)**. |
 ---
-## 🔥 Core Gameplay Mechanics### 1. Contraband, Warnings & Guard Aggro- **Inside CDCZ:** Facility Guards leave Class-D inmates alone as long as you stay behind the **Yellow Security Line**, keep your hands clean, and don't brandish illegal items.- **Graduated Guard Warnings (`!` Alert):**
+## 🔥 Core Gameplay Mechanics
+### 1. Contraband, Warnings & Guard Aggro- **Inside CDCZ:** Facility Guards leave Class-D inmates alone as long as you stay behind the **Yellow Security Line**, keep your hands clean, and don't brandish illegal items.
+- **Graduated Guard Warnings (`!` Alert):**
   - **Holding Contraband:** Equipping `glass-shiv`, keycards (`level1card`–`OmniCard`), firearms (`glock16`, `deagle`, `P90`), ammo, `axe`, `scp-207`, `scp-500`, `scp-500-1`, or `SCRAMBLE_goggles` in front of a Guard prompts a **3.5-second verbal warning** to drop the item before they open fire. *(Safe items include `fists`, `mop`, `vial`, `008stained_vial`, food, drinks, and medical supplies.)*
   - **Crossing the Yellow Line:** Stepping past the yellow checkpoint line in CDCZ triggers the red security alarm and puts Guards on high alert.
   - **Outside CDCZ:** Once you enter **Sector 1** or beyond as a Class-D, Guards issue a freeze warning before opening fire, while **MTF operatives** engage unauthorized targets on sight.
@@ -90,7 +92,9 @@ Click the **`⚙️`** icon next to the top-right platform switcher to customize
 | **Stage 3** | Security automatically flags you for **immediate termination** on sight, regardless of your role. |
 | **Stages 4 & 5** | Severe **tunnel vision** closes around your screen and movement slows until you either take **`scp-500`** (Panacea) or succumb. |
 ### 6. Inventory Weight & Backpack Management- Your **7-Slot Hotbar** has a **21-point** weight cap (`0–4 pts` per item).- Press **`I`** anytime to move heavy items between your **Hotbar** (`↓Bag`) and your **15-Slot Backpack** (`Equip`), use consumables (`Use`), or drop gear (`Drop` / `[G]`).
+
 ---
+
 ## 🪪 Playable Roles
 | Role | Unlock Level | Starting Loadout |
 | :--- | :---: | :--- |
