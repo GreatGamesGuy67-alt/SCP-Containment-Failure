@@ -1138,7 +1138,7 @@
     // 1. DOUBLE BLAST DOOR AIRLOCK VESTIBULE (X: 24.0 to 30.0, Z: 34.0)
     buildHallSegment(parent, 24.0, 34.0, 30.0, 34.0, MAT.stripeRed, { S: true });
     // North wall of vestibule has the metallic entry door into the Observation Booth (at X = 26.5, Z = 37.2)
-    addWallWithBaseboard(parent, 1.5, HALL_H, 24.75, 37.2, false, MAT.stripeRed, 1);
+       addWallWithBaseboard(parent, 3.6, HALL_H, 23.6, 37.2, false, MAT.stripeRed, 1);
     addWallWithBaseboard(parent, 2.5, HALL_H, 28.75, 37.2, false, MAT.stripeRed, 1);
     addBox(parent, 2.0, 1.65, 0.4, 26.5, HALL_H - 0.825, 37.2, MAT.darkTrim, true);
     buildMetallicRoomDoor(parent, 26.5, 37.2, 0, "173 OBSERVATION BOOTH", "#f59e0b");
