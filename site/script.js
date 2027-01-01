@@ -932,16 +932,87 @@ window.openRoleSelector = function () {
     }
 
     // Default deployment sectors per role
+        // Unique deployment sectors & coordinates per role
     if (Player === "classD") {
       current_map = "CDCZ";
       Player_X = -9.8;
       Player_Y = 0.05;
       Player_Z = 2.0;
-    } else if (Player === "O5" || Player === "SiD" || Player === "EC") {
-      current_map = "Sector1";
-      Player_X = -32.0;
+    } else if (Player === "civilian") {
+      current_map = "outside";
+      Player_X = 12.0;
       Player_Y = 0.05;
-      Player_Z = -48.0;
+      Player_Z = 18.0;
+    } else if (Player === "scientest") {
+      current_map = "Sector2";
+      Player_X = -36.5;
+      Player_Y = 0.05;
+      Player_Z = -34.0;
+    } else if (Player === "guard") {
+      current_map = "Sector1";
+      Player_X = 0.0;
+      Player_Y = 0.05;
+      Player_Z = 34.0;
+    } else if (Player === "MTF") {
+      current_map = "Sector2";
+      Player_X = 34.0;
+      Player_Y = 0.05;
+      Player_Z = -34.0;
+    } else if (Player === "beta7") {
+      current_map = "Sector3";
+      Player_X = 14.0;
+      Player_Y = 0.05;
+      Player_Z = -12.0;
+    } else if (Player === "NU-7") {
+      current_map = "Sector4";
+      Player_X = -16.0;
+      Player_Y = 0.05;
+      Player_Z = 10.0;
+    } else if (Player === "epsillion11") {
+      current_map = "elevator";
+      Player_X = 0.0;
+      Player_Y = 0.05;
+      Player_Z = 0.0;
+    } else if (Player === "CI") {
+      current_map = "outside";
+      Player_X = -24.0;
+      Player_Y = 0.05;
+      Player_Z = -16.0;
+    } else if (Player === "deltacommand") {
+      current_map = "outside";
+      Player_X = -28.0;
+      Player_Y = 0.05;
+      Player_Z = -20.0;
+    } else if (Player === "GOC") {
+      current_map = "outside";
+      Player_X = 26.0;
+      Player_Y = 0.05;
+      Player_Z = -14.0;
+    } else if (Player === "aplha1") {
+      current_map = "O5_wing";
+      Player_X = -8.0;
+      Player_Y = 0.05;
+      Player_Z = 6.0;
+    } else if (Player === "SiD") {
+      current_map = "O5_wing";
+      Player_X = 10.0;
+      Player_Y = 0.05;
+      Player_Z = -6.0;
+    } else if (Player === "EC") {
+      current_map = "O5_wing";
+      Player_X = -10.0;
+      Player_Y = 0.05;
+      Player_Z = -6.0;
+    } else if (Player === "council108") {
+      current_map = "outside";
+      Player_X = 30.0;
+      Player_Y = 0.05;
+      Player_Z = -18.0;
+    } else if (Player === "O5") {
+      current_map = "O5_wing";
+      Player_X = 0.0;
+      Player_Y = 0.05;
+      Player_Z = -12.0;
     } else {
       current_map = "Sector1";
       Player_X = 0.0;
