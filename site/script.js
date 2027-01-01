@@ -12688,3 +12688,351 @@ if (wi.userData?.isCafeteriaMeal) continue;
     window.registerEngineFrameHook(updateNPCMoods);
   }
 })();
+/*=========================================================/
+/====[ PROXIMITY PUSH-TO-TALK & MIC LOUDNESS MODULE ]======/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  // Proximity range constants (meters)
+  const WHISPER_RANGE = 3.2;    // Only NPCs right next to you hear a whisper
+  const TALK_RANGE = 9.5;       // Normal speaking earshot radius
+  const SHOUT_RANGE = 22.0;     // Yelling carries down hallways and through doors
+  const SHOUT_THRESHOLD = 0.28; // Normalized RMS mic loudness (0.0 - 1.0)
+  const WHISPER_THRESHOLD = 0.05;
+
+  let isPTTActive = false;
+  let micStream = null;
+  let micAudioCtx = null;
+  let micAnalyser = null;
+  let micDataArray = null;
+  let recognition = null;
+  let currentPeakVolume = 0;
+  let shoutAlertCooldown = 0;
+
+  // =========================================================
+  // 1. LIVE MIC HUD INDICATOR & CHAT MIC BUTTON
+  // =========================================================
+  function ensureMicHUD() {
+    if (!document.getElementById("ptt-mic-hud")) {
+      const box = document.createElement("div");
+      box.id = "ptt-mic-hud";
+      box.style.cssText =
+        "position:fixed;bottom:92px;right:16px;background:rgba(15,23,42,0.9);border:1px solid #334155;border-radius:8px;padding:7px 12px;color:#cbd5e1;font-family:monospace;font-size:11px;z-index:8200;display:flex;align-items:center;gap:8px;pointer-events:none;";
+      box.innerHTML = `
+        <span id="ptt-mic-dot" style="width:9px;height:9px;border-radius:50%;background:#475569;display:inline-block;"></span>
+        <span id="ptt-mic-label">MIC [V]: Hold to Talk</span>
+        <div style="width:54px;height:6px;background:#1e293b;border-radius:3px;overflow:hidden;">
+          <div id="ptt-mic-meter" style="width:0%;height:100%;background:#22c55e;transition:width 0.06s;"></div>
+        </div>
+      `;
+      document.body.appendChild(box);
+    }
+
+    // Also add a Push-to-Talk button inside the [T] NPC Chat Modal if present
+    const sendBtn = document.getElementById("npc-chat-send");
+    if (sendBtn && sendBtn.parentElement && !document.getElementById("npc-chat-mic-btn")) {
+      const micBtn = document.createElement("button");
+      micBtn.id = "npc-chat-mic-btn";
+      micBtn.type = "button";
+      micBtn.textContent = "🎤";
+      micBtn.title = "Hold to speak to NPC";
+      micBtn.style.cssText =
+        "background:#1e293b;color:#38bdf8;border:1px solid #38bdf8;border-radius:6px;padding:6px 10px;font-weight:bold;cursor:pointer;";
+      micBtn.onmousedown = (e) => {
+        e.preventDefault();
+        startPushToTalk();
+      };
+      micBtn.onmouseup = stopPushToTalk;
+      micBtn.onmouseleave = () => {
+        if (isPTTActive) stopPushToTalk();
+      };
+      micBtn.ontouchstart = (e) => {
+        e.preventDefault();
+        startPushToTalk();
+      };
+      micBtn.ontouchend = stopPushToTalk;
+      sendBtn.parentElement.insertBefore(micBtn, sendBtn);
+    }
+  }
+
+  function updateMicHUDVisual(rms, active) {
+    ensureMicHUD();
+    const dot = document.getElementById("ptt-mic-dot");
+    const label = document.getElementById("ptt-mic-label");
+    const meter = document.getElementById("ptt-mic-meter");
+    const hud = document.getElementById("ptt-mic-hud");
+    if (!dot || !label || !meter || !hud) return;
+
+    if (!active) {
+      dot.style.background = "#475569";
+      hud.style.borderColor = "#334155";
+      label.textContent = "MIC [V]: Hold to Talk";
+      meter.style.width = "0%";
+      return;
+    }
+
+    const pct = Math.min(100, Math.round(rms * 260));
+    meter.style.width = `${pct}%`;
+
+    if (rms >= SHOUT_THRESHOLD) {
+      dot.style.background = "#ef4444";
+      hud.style.borderColor = "#ef4444";
+      meter.style.background = "#ef4444";
+      label.textContent = "MIC [V]: SHOUTING (22m)";
+    } else if (rms <= WHISPER_THRESHOLD) {
+      dot.style.background = "#38bdf8";
+      hud.style.borderColor = "#38bdf8";
+      meter.style.background = "#38bdf8";
+      label.textContent = "MIC [V]: WHISPER (3m)";
+    } else {
+      dot.style.background = "#22c55e";
+      hud.style.borderColor = "#22c55e";
+      meter.style.background = "#22c55e";
+      label.textContent = "MIC [V]: TALKING (9.5m)";
+    }
+  }
+
+  // =========================================================
+  // 2. MICROPHONE AUDIO ANALYSER (LOUDNESS DETECTION)
+  // =========================================================
+  async function initMicHardware() {
+    if (!micStream) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast("Microphone access not supported in this browser.", "#ef4444");
+        }
+        return false;
+      }
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true }
+      });
+    }
+
+    if (!micAudioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      micAudioCtx = new AC();
+      const source = micAudioCtx.createMediaStreamSource(micStream);
+      micAnalyser = micAudioCtx.createAnalyser();
+      micAnalyser.fftSize = 512;
+      source.connect(micAnalyser);
+      micDataArray = new Uint8Array(micAnalyser.fftSize);
+    }
+
+    if (micAudioCtx.state === "suspended") {
+      await micAudioCtx.resume();
+    }
+    return true;
+  }
+
+  function sampleMicLoudnessRMS() {
+    if (!micAnalyser || !micDataArray) return 0;
+    micAnalyser.getByteTimeDomainData(micDataArray);
+    let sumSq = 0;
+    for (let i = 0; i < micDataArray.length; i++) {
+      const norm = (micDataArray[i] - 128) / 128;
+      sumSq += norm * norm;
+    }
+    return Math.sqrt(sumSq / micDataArray.length);
+  }
+
+  // =========================================================
+  // 3. SPEECH-TO-TEXT & PROXIMITY NPC ROUTING
+  // =========================================================
+  function setupSpeechRecognition() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return null;
+
+    const rec = new SR();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+
+    rec.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        routeSpokenProximityMessage(transcript, currentPeakVolume);
+      }
+    };
+
+    rec.onerror = (err) => {
+      if (err.error !== "no-speech" && err.error !== "aborted") {
+        console.warn("SpeechRecognition error:", err.error);
+      }
+    };
+
+    return rec;
+  }
+
+  function routeSpokenProximityMessage(transcript, peakVolume) {
+    if (!Array.isArray(activeNPCs) || typeof Player_X === "undefined") return;
+
+    // Determine effective voice radius from how loud the player spoke
+    const isShouting = peakVolume >= SHOUT_THRESHOLD;
+    const isWhispering = !isShouting && (peakVolume <= WHISPER_THRESHOLD || (typeof isCrouching !== "undefined" && isCrouching));
+    const earshotRange = isShouting ? SHOUT_RANGE : isWhispering ? WHISPER_RANGE : TALK_RANGE;
+
+    // 1. Find all living human NPCs within earshot (loud shouts carry through walls; normal speech checks LOS)
+    const listeners = [];
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isDead || npc.isSCP || npc.isZombie) continue;
+      const dist = Math.hypot(npc.group.position.x - Player_X, npc.group.position.z - Player_Z);
+      if (dist > earshotRange) continue;
+
+      const hasLOS =
+        isShouting ||
+        dist <= 3.0 ||
+        typeof hasLineOfSight !== "function" ||
+        hasLineOfSight(npc.group.position, { x: Player_X, z: Player_Z });
+
+      if (hasLOS) {
+        listeners.push({ npc, dist });
+      }
+    }
+
+    listeners.sort((a, b) => a.dist - b.dist);
+
+    const tag = isShouting ? "[SHOUT]" : isWhispering ? "[WHISPER]" : "[VOICE]";
+    if (typeof window.showStatusToast === "function") {
+      window.showStatusToast(`${tag} "${transcript}"`, isShouting ? "#ef4444" : "#38bdf8");
+    }
+
+    if (listeners.length === 0) return;
+
+    // 2. Closest listener in range responds via NPC_SLM_ENGINE + 3D speech bubble + TTS
+    const primary = listeners[0].npc;
+    if (typeof addChatBubbleLog === "function") {
+      addChatBubbleLog(`You ${tag}`, transcript);
+    }
+
+    if (typeof NPC_SLM_ENGINE !== "undefined" && typeof NPC_SLM_ENGINE.generateReply === "function") {
+      const reply = NPC_SLM_ENGINE.generateReply(primary, transcript);
+      if (typeof addChatBubbleLog === "function") {
+        addChatBubbleLog(primary.id, reply);
+      }
+      if (typeof window.npcSpeak === "function") {
+        window.npcSpeak(primary, reply, "#38bdf8", 3.8, true);
+      }
+    }
+
+    // 3. Secondary listeners nearby turn their heads toward the player
+    for (let i = 1; i < listeners.length; i++) {
+      const bystander = listeners[i].npc;
+      if (!bystander.hostile && bystander.group) {
+        bystander.group.rotation.y = Math.atan2(
+          Player_X - bystander.group.position.x,
+          Player_Z - bystander.group.position.z
+        );
+      }
+    }
+  }
+
+  // =========================================================
+  // 4. LOUD NOISE ALERT (YELLING ALERTS GUARDS & SCPs!)
+  // =========================================================
+  function triggerLoudVoiceAlert() {
+    if (shoutAlertCooldown > 0 || !Array.isArray(activeNPCs)) return;
+    shoutAlertCooldown = 4.0;
+
+    for (let i = 0; i < activeNPCs.length; i++) {
+      const npc = activeNPCs[i];
+      if (!npc || npc.isDead || !npc.group) continue;
+      const dist = Math.hypot(npc.group.position.x - Player_X, npc.group.position.z - Player_Z);
+      if (dist > SHOUT_RANGE) continue;
+
+      // Wake up or draw SCP-173 / SCP-049 / SCP-457 / Zombies toward the noise
+      if (npc.isSCP || npc.isZombie) {
+        if (npc.scpType === "scp096" && npc.rageState === "docile") continue; // 096 only triggers on face sight
+        if (typeof findAStarPath === "function") {
+          npc.path = findAStarPath(npc.group.position, { x: Player_X, z: Player_Z });
+          npc.pathIndex = 0;
+        }
+        continue;
+      }
+
+      // Security Guards & MTF investigate loud shouting (and spot hiding/crouching Class-D!)
+      if (["guard", "MTF", "epsillion11", "NU-7", "aplha1", "beta7"].includes(npc.role)) {
+        npc.stealthPacified = false;
+        npc.stealthTimer = 0;
+        if (typeof findAStarPath === "function") {
+          npc.path = findAStarPath(npc.group.position, { x: Player_X, z: Player_Z });
+          npc.pathIndex = 0;
+        }
+        if (typeof window.npcSpeak === "function" && dist <= 16.0) {
+          window.npcSpeak(npc, "Who's yelling over there?! Checking it out!", "#f59e0b", 3.0, true);
+        }
+      }
+    }
+  }
+
+  // =========================================================
+  // 5. PUSH-TO-TALK START / STOP CONTROLS ([V] KEY)
+  // =========================================================
+  async function startPushToTalk() {
+    if (isPTTActive) return;
+    if (typeof isDead !== "undefined" && isDead) return;
+
+    const ready = await initMicHardware();
+    if (!ready) return;
+
+    isPTTActive = true;
+    currentPeakVolume = 0;
+    updateMicHUDVisual(0.08, true);
+
+    if (!recognition) recognition = setupSpeechRecognition();
+    if (recognition) {
+      try {
+        recognition.start();
+      } catch (e) {}
+    }
+  }
+
+  function stopPushToTalk() {
+    if (!isPTTActive) return;
+    isPTTActive = false;
+    updateMicHUDVisual(0, false);
+
+    if (recognition) {
+      try {
+        recognition.stop();
+      } catch (e) {}
+    }
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "KeyV" && !e.repeat) {
+      // Allow [V] anywhere except when typing inside the text input box
+      if (document.activeElement && document.activeElement.id === "npc-chat-input") return;
+      startPushToTalk();
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "KeyV") {
+      stopPushToTalk();
+    }
+  });
+
+  // =========================================================
+  // 6. PER-FRAME MIC METER & SHOUT DETECTION HOOK
+  // =========================================================
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(function (dt) {
+      ensureMicHUD();
+      if (shoutAlertCooldown > 0) {
+        shoutAlertCooldown = Math.max(0, shoutAlertCooldown - dt);
+      }
+
+      if (isPTTActive) {
+        const rms = sampleMicLoudnessRMS();
+        if (rms > currentPeakVolume) currentPeakVolume = rms;
+        updateMicHUDVisual(rms, true);
+
+        if (rms >= SHOUT_THRESHOLD) {
+          triggerLoudVoiceAlert();
+        }
+      }
+    });
+  }
+})();
