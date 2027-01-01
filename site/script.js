@@ -7283,15 +7283,20 @@ window.addEventListener("keydown", function (e) {
       summary: "You're in Sector 2, right between the Research Labs, Bio Lab, and SCP-173's containment airlock.",
       advice: "Check the North-West lab if you need to upgrade a Level 2 card to Level 3 for the Elevator."
     },
-    Sector3: {
-      name: "Sector 3 (Heavy Containment Zone)",
-      summary: "This is Sector 3—Heavy Containment. High-risk anomalies are housed behind these bulkheads.",
-      advice: "Stay alert, keep SCRAMBLE gear or medkits ready, and watch every corner."
+        Sector3: {
+      name: "Sector 3 (Medium Containment Zone - MCZ)",
+      summary: "This is Sector 3—Medium Containment Zone (MCZ). Anomalies like SCP-049 and SCP-999 are housed on this level.",
+      advice: "Grab SCRAMBLE goggles here before heading to Sector 4 (HCZ), which requires a Level 5 keycard."
     },
     Sector4: {
-      name: "Sector 4 (High-Command & Deep Facility Wing)",
-      summary: "You're in Sector 4, the deepest administrative and emergency command level of Site-19.",
-      advice: "Only top-clearance personnel belong down here. Watch for elite patrols."
+      name: "Sector 4 (Heavy Containment Zone - HCZ)",
+      summary: "You're in Sector 4—Heavy Containment Zone (HCZ). Extreme-threat anomalies like SCP-096 and SCP-457 are contained here.",
+      advice: "Keep SCRAMBLE gear equipped, watch your footing on the catwalks, and keep Level 5+ clearance ready."
+    },
+    O5_wing: {
+      name: "O5 Council Executive Wing",
+      summary: "We're inside the O5 Council Wing—Site-19's top-secret command and executive sector.",
+      advice: "Only O5 Council members, the Site Director, Ethics Committee, and Alpha-1 operatives belong here."
     },
     elevator: {
       name: "Site-19 Transit Elevator",
@@ -7303,10 +7308,10 @@ window.addEventListener("keydown", function (e) {
       summary: "We made it outside to the Site-19 surface perimeter!",
       advice: "Watch your hunger and thirst out here—and keep an eye out for Chaos Insurgency or GOC squads."
     },
-    outside_earth: {
-      name: "Off-World / Extradimensional Sector",
-      summary: "We're no longer on standard Earth terrain—this is an off-world anomaly zone.",
-      advice: "Conserve your supplies and stay close to cover; extraction isn't guaranteed here."
+        outside_earth: {
+      name: "City Outskirts (Public Zone)",
+      summary: "We're out in the city beyond Site-19's perimeter—regular streets, shops, and civilians everywhere.",
+      advice: "Keep weapons concealed around civilians and watch out for undercover Chaos Insurgency or GOC agents."
     }
   };
 
@@ -7392,34 +7397,48 @@ window.addEventListener("keydown", function (e) {
         ["If 096 breaches, keep SCRAMBLE visors active.", "Visors calibrated and online."]
       ]
     },
-    Sector3: {
+        Sector3: {
       "guard->guard": [
-        ["Heavy Containment gives me the chills.", "Stay sharp and keep your flashlight ready."],
-        ["Check every bulkhead seal on this level.", "All heavy containment doors reading locked."],
-        ["If the lights flicker down here, don't blink alone.", "Copy that—sticking close to you."]
+        ["Medium Containment gives me the chills—watch for 049.", "Stay sharp and keep your flashlight ready."],
+        ["Check every bulkhead seal on the MCZ floor.", "All Medium Containment doors reading locked."],
+        ["Did SCP-999 wander out of its pen again?", "Last I saw, it was following a researcher down the hall."]
       ],
       "scientest->guard": [
-        ["Are the Heavy Containment sensors stable?", "Steady so far, Doctor, just don't linger."],
-        ["I'm only here to pull heavy containment logs.", "Make it fast—this isn't a safe floor to loiter."]
+        ["Are the Medium Containment sensors stable?", "Steady so far, Doctor, just stay clear of 049's cell."],
+        ["I'm here to check on SCP-999 and the 131 eye-pods.", "Go right ahead—keep your Level 4 card handy."]
       ],
       "MTF->MTF": [
-        ["Sweeping Heavy Containment corridors.", "Weapons hot. Watch for breach activity."],
-        ["Keep SCRAMBLE goggles ready in Sector 3.", "Visors checked and ready."],
-        ["Report any movement near containment chambers.", "Comms open, scanning sectors."]
+        ["Sweeping Medium Containment corridors.", "Weapons hot. Watch for 049-2 instances."],
+        ["Make sure everyone grabs SCRAMBLE goggles before HCZ.", "Visors checked and ready for Sector 4."],
+        ["Nu-7 holding the MCZ-to-HCZ airlock.", "Comms open, scanning sectors."]
       ]
     },
     Sector4: {
       "guard->guard": [
-        ["Sector 4 command deck is locked down.", "Only O5 and Site Director clearance allowed here."],
-        ["Keep eyes on the main command junction.", "Nothing getting past our post."]
+        ["Heavy Containment is on high alert—do NOT look at 096.", "Got my eyes on the floor and SCRAMBLE visor on."],
+        ["Feel that heat? SCP-457's chamber must be nearby.", "Keep clear of the catwalk vents."]
       ],
       "scientest->guard": [
-        ["Do we have clearance to access the Sector 4 archives?", "Let me verify your credentials at the console."],
-        ["Site Command requested the latest breach telemetry.", "Take it straight to the briefing terminal."]
+        ["Are the HCZ thermal containment seals holding?", "Holding for now, Doctor—don't linger in Heavy Containment."],
+        ["I only came down to pull the HCZ breach logs.", "Make it fast and head back up to MCZ."]
       ],
       "MTF->MTF": [
-        ["Alpha-1 and task force units securing Sector 4.", "Command perimeter is locked down."],
-        ["Protect high-command personnel at all costs.", "Copy, holding defensive positions."]
+        ["Beta-7 and Alpha-1 securing Heavy Containment.", "Watch the catwalks and keep SCRAMBLE visors active."],
+        ["Any movement near 096 or 457's containment cells?", "Negative, holding defensive perimeter at the Level 5 gate."]
+      ]
+    },
+    O5_wing: {
+      "aplha1->aplha1": [
+        ["Red Right Hand holding the Council inner sanctum.", "Copy. Nobody enters without O5 or Omni clearance."],
+        ["Escort detail ready for the Site Director.", "Perimeter is locked down tight."]
+      ],
+      "SiD->aplha1": [
+        ["Keep the O5 approach sealed until the briefing concludes.", "Understood, Director. All checkpoints secure."],
+        ["Any new breach reports from Sector 3 or 4?", "Task forces are sweeping MCZ and HCZ now, sir."]
+      ],
+      "O5->SiD": [
+        ["Ensure Alpha-1 remains stationed at the primary airlock.", "Already handled. Security is at maximum readiness."],
+        ["Have the Ethics Committee observers arrived?", "They are reviewing the logs in the adjacent chamber."]
       ]
     },
     elevator: {
@@ -7437,6 +7456,12 @@ window.addEventListener("keydown", function (e) {
       ]
     },
     outside: {
+              "civilian->civilian": [
+        ["Did you see all those armored trucks pull into the gate?", "Yeah, something serious is going on inside that compound."],
+        ["What is this place even supposed to be?", "Signs just say restricted government property—we shouldn't linger."],
+        ["Did you hear sirens coming from underground?", "Let's get back to the main road before security sees us."],
+        ["I swear I saw men in hazmat suits near the tree line.", "Keep walking and don't make eye contact with the guards."]
+      ],
       "guard->guard": [
         ["Fresh air never felt so good—stay alert for insurgents.", "Scanning the tree line and perimeter fence."],
         ["Keep comms linked with surface command.", "Signal is loud and clear out here."]
@@ -7450,18 +7475,32 @@ window.addEventListener("keydown", function (e) {
         ["Keep civilian and science staff behind cover.", "Copy, holding surface defensive line."]
       ]
     },
-    outside_earth: {
+        outside_earth: {
+      "civilian->civilian": [
+        ["Did you catch the traffic report on the highway this morning?", "Yeah, total gridlock near the North exit again."],
+        ["I'm grabbing coffee downtown—want anything?", "Just a regular iced coffee, thanks."],
+        ["Weird seeing so many black SUVs heading out toward the desert lately.", "Probably just government contractors or something."],
+        ["Did you hear those distant sirens earlier?", "Probably just a drill out at the old industrial complex."]
+      ],
+      "civilian->guard": [
+        ["Excuse me, is there a detour around the main avenue?", "Keep moving along the sidewalk, citizen—nothing to see here."],
+        ["Are you guys with city security?", "Something like that. Have a safe afternoon."]
+      ],
+      "civilian->scientest": [
+        ["Long shift at the research center?", "You have no idea... just glad to be back in the city."],
+        ["Nice weather out today, isn't it?", "Much better than being stuck under fluorescent lights all day."]
+      ],
       "scientest->guard": [
-        ["Look at that sky—our instruments are off the charts!", "Forget the readings, Doctor, stick together!"],
-        ["Where did that portal even drop us?", "Somewhere far outside Site-19. Keep moving."]
+        ["Keep a low profile while we're in the city.", "Copy that, Doctor—keeping everything concealed."],
+        ["Did Command authorize our supply run downtown?", "Yes, just grab what we need and head straight back to base."]
       ],
       "guard->guard": [
-        ["This definitely isn't the surface gate...", "Stay sharp and conserve every round you've got."],
-        ["Keep a tight perimeter—we don't know what lives out here.", "Watching our six."]
+        ["Stay covert—remember we're in public view out here.", "Loud and clear. Keeping eyes peeled for Insurgency tails."],
+        ["Any suspicious vehicles parked near the transit station?", "All clear so far, just normal city commuters."]
       ],
       "MTF->MTF": [
-        ["Extradimensional anomaly confirmed. Maintain tight formation.", "Weapons hot, scanning unknown terrain."],
-        ["Check supplies and stay within visual range.", "Copy, holding formation."]
+        ["Maintain low-profile cover in civilian sectors.", "Copy, scanning rooftops and alleyways for CI spotters."],
+        ["Keep comms encrypted while operating in the city.", "Channel secure, holding position."]
       ]
     }
   };
