@@ -1263,7 +1263,8 @@ function updatePlayerMovement(dt) {
   // SCP-008 Stages 4-5 movement slowdown from severe infection
   const scp008 = active_effects.find((e) => e.name === "Scp008");
   const infectionSlow = scp008 && scp008.stage >= 4 ? 0.65 : 1.0;
-
+const scp207Count = active_effects.filter((e) => e.name === "SCP-207_Boost").length;
+const colaBoost = scp207Count > 0 ? 1.0 + Math.min(0.75, scp207Count * 0.35) : 1.0;
   const forward = (keysPressed["KeyW"] ? 1 : 0) - (keysPressed["KeyS"] ? 1 : 0);
   const strafe = (keysPressed["KeyD"] ? 1 : 0) - (keysPressed["KeyA"] ? 1 : 0);
   const wantsSprint =
@@ -13911,6 +13912,544 @@ if (wi.userData?.isCafeteriaMeal) continue;
           rp.audioEl.volume = Math.max(0, Math.min(1, 1 - (dist - 3.5) / 18.5));
         }
       });
+    });
+  }
+})();
+/*=========================================================/
+/======[ SCP-207-1 DOSE CHOICE (5ML VS CHUG WHOLE) ]=======/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  let used5mlThisRun = false;
+
+  // Reset the once-per-run 5ml flag when respawning or starting a new life
+  if (typeof window.respawnPlayer === "function") {
+    const origRespawn = window.respawnPlayer;
+    window.respawnPlayer = function () {
+      used5mlThisRun = false;
+      return origRespawn.apply(this, arguments);
+    };
+  }
+
+  // =========================================================
+  // 1. INTERCEPT SCP-207 USAGE TO OPEN CHOICE MODAL
+  // =========================================================
+  if (typeof window.useItemAction === "function") {
+    const prevUseItemAction = window.useItemAction;
+    window.useItemAction = function (itemName, slotIndex = -1, fromBackpack = false) {
+      if (itemName === "scp-207") {
+        openSCP207ChoiceModal(slotIndex, fromBackpack);
+        return false; // Wait for player choice before consuming
+      }
+      return prevUseItemAction.apply(this, arguments);
+    };
+  }
+
+  function consumeSCP207Slot(slotIndex, fromBackpack) {
+    if (slotIndex < 0) return;
+    if (fromBackpack && Array.isArray(invetory)) {
+      invetory[slotIndex] = null;
+    } else if (Array.isArray(hotbar_items)) {
+      hotbar_items[slotIndex] =
+        slotIndex === 0 && typeof Player !== "undefined" && Player === "classD" ? "fists" : null;
+      if (typeof syncHeldItemViewmodel === "function") syncHeldItemViewmodel();
+    }
+    if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+  }
+
+  function openSCP207ChoiceModal(slotIndex, fromBackpack) {
+    if (typeof isDead !== "undefined" && isDead) return;
+    if (typeof isMenuOpen !== "undefined") isMenuOpen = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+
+    let modal = document.getElementById("scp207-choice-modal");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "scp207-choice-modal";
+      modal.style.cssText =
+        "position:fixed;inset:0;background:rgba(2,6,23,0.82);display:flex;align-items:center;justify-content:center;z-index:9650;font-family:monospace;";
+      document.body.appendChild(modal);
+    }
+
+    const canSip5ml = !used5mlThisRun;
+
+    modal.innerHTML = `
+      <div style="background:#0f172a;border:2px solid #ef4444;border-radius:12px;padding:20px;width:400px;max-width:92vw;color:#f8fafc;box-shadow:0 12px 30px rgba(0,0,0,0.7);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <strong style="color:#ef4444;font-size:15px;">🧪 SCP-207-1 CONSUMPTION</strong>
+          <button id="scp207-cancel-btn" style="background:#334155;color:#fff;border:none;border-radius:4px;padding:3px 9px;cursor:pointer;">X</button>
+        </div>
+        <div style="font-size:12px;color:#cbd5e1;margin-bottom:14px;">
+          Choose how much SCP-207-1 to ingest:
+        </div>
+
+        <button id="scp207-sip-btn" ${canSip5ml ? "" : "disabled"} style="
+          width:100%;text-align:left;padding:12px;border-radius:8px;margin-bottom:10px;
+          border:1px solid ${canSip5ml ? "#38bdf8" : "#334155"};
+          background:${canSip5ml ? "#1e293b" : "#090d16"};
+          color:${canSip5ml ? "#f8fafc" : "#64748b"};
+          cursor:${canSip5ml ? "pointer" : "not-allowed"};
+        ">
+          <div style="font-weight:bold;font-size:13px;color:${canSip5ml ? "#38bdf8" : "#64748b"};">
+            💧 Drink 5ml ${canSip5ml ? "(1x Per Run)" : "(ALREADY USED THIS RUN)"}
+          </div>
+          <div style="font-size:11px;margin-top:4px;">
+            • Safe — <strong>No death</strong> after 48s<br>
+            • Moderate speed boost &amp; +35 Stamina<br>
+            • Heals +20 HP
+          </div>
+        </button>
+
+        <button id="scp207-chug-btn" style="
+          width:100%;text-align:left;padding:12px;border-radius:8px;
+          border:1px solid #ef4444;background:#2a0a0a;color:#fef2f2;cursor:pointer;
+        ">
+          <div style="font-weight:bold;font-size:13px;color:#f87171;">
+            ☠️ Chug Whole Bottle
+          </div>
+          <div style="font-size:11px;margin-top:4px;color:#fecaca;">
+            • Full Heal (100 HP) &amp; Max Stamina (100)<br>
+            • Extreme speed &amp; infinite stamina for 48s<br>
+            • <strong>Lethal:</strong> Fatal metabolic failure after 48s
+          </div>
+        </button>
+      </div>
+    `;
+
+    const closeModal = () => {
+      modal.style.display = "none";
+      if (typeof isMenuOpen !== "undefined") isMenuOpen = false;
+    };
+
+    modal.querySelector("#scp207-cancel-btn").onclick = closeModal;
+
+    modal.querySelector("#scp207-sip-btn").onclick = () => {
+      if (!canSip5ml) return;
+      used5mlThisRun = true;
+      closeModal();
+      consumeSCP207Slot(slotIndex, fromBackpack);
+
+      if (typeof health !== "undefined") health = Math.min(100, health + 20);
+      if (typeof stamina !== "undefined") stamina = Math.min(100, stamina + 35);
+      if (typeof applyStatusEffect === "function") {
+        if (Array.isArray(active_effects)) {
+          active_effects = active_effects.filter((e) => !e.name.startsWith("SCP-207"));
+        }
+        applyStatusEffect("SCP-207_5ml", 1, 35);
+      }
+      if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast("💧 Sipped 5ml SCP-207-1: Safe speed boost & +20 HP (1/1 used).", "#38bdf8");
+      }
+    };
+
+    modal.querySelector("#scp207-chug-btn").onclick = () => {
+      closeModal();
+      consumeSCP207Slot(slotIndex, fromBackpack);
+
+      if (typeof health !== "undefined") health = 100;
+      if (typeof stamina !== "undefined") stamina = 100;
+      if (typeof applyStatusEffect === "function") {
+        if (Array.isArray(active_effects)) {
+          active_effects = active_effects.filter((e) => !e.name.startsWith("SCP-207"));
+        }
+        applyStatusEffect("SCP-207_Chug", 1, 48);
+      }
+      if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast("☠️ Chugged SCP-207-1! Full HP & Max Speed — 48s until metabolic failure!", "#ef4444");
+      }
+    };
+
+    modal.style.display = "flex";
+  }
+
+  // =========================================================
+  // 2. PER-FRAME SPEED BOOST, STAMINA & 48s LETHAL TIMER
+  // =========================================================
+  let lastX = typeof Player_X !== "undefined" ? Player_X : 0;
+  let lastZ = typeof Player_Z !== "undefined" ? Player_Z : 0;
+  let chugCountdown = 0;
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(function (dt) {
+      if (typeof isDead !== "undefined" && isDead) {
+        chugCountdown = 0;
+        lastX = typeof Player_X !== "undefined" ? Player_X : 0;
+        lastZ = typeof Player_Z !== "undefined" ? Player_Z : 0;
+        return;
+      }
+
+      if (!Array.isArray(active_effects)) return;
+      const ef5ml = active_effects.find((e) => e.name === "SCP-207_5ml");
+      const efChug = active_effects.find((e) => e.name === "SCP-207_Chug");
+
+      // Track 48s lethal countdown when chugged (unless cured early with SCP-500)
+      if (efChug) {
+        if (chugCountdown <= 0) chugCountdown = efChug.duration || 48;
+        chugCountdown -= dt;
+        efChug.duration = Math.max(0.1, chugCountdown);
+
+        // Infinite stamina during full bottle overdrive
+        if (typeof stamina !== "undefined") stamina = 100;
+
+        if (chugCountdown <= 0) {
+          chugCountdown = 0;
+          active_effects = active_effects.filter((e) => e.name !== "SCP-207_Chug");
+          if (typeof health !== "undefined") health = 0;
+          if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+          if (typeof triggerPlayerDeath === "function") {
+            triggerPlayerDeath("Succumbed to SCP-207-1 acute metabolic failure (48 hours).");
+          }
+          return;
+        }
+      } else {
+        chugCountdown = 0;
+      }
+
+      // Apply bonus movement speed & stamina regeneration while moving
+      if ((ef5ml || efChug) && typeof Player_X !== "undefined" && typeof Player_Z !== "undefined") {
+        const dx = Player_X - lastX;
+        const dz = Player_Z - lastZ;
+        const moved = Math.hypot(dx, dz);
+
+        if (moved > 0.001 && moved < 3.5) {
+          const extraMult = efChug ? 0.55 : 0.22;
+          const nextX = Player_X + dx * extraMult;
+          const nextZ = Player_Z + dz * extraMult;
+
+          if (typeof resolvePlayerCollisions === "function") {
+            const res = resolvePlayerCollisions(nextX, nextZ);
+            Player_X = res.x;
+            Player_Z = res.z;
+          } else {
+            Player_X = nextX;
+            Player_Z = nextZ;
+          }
+        }
+
+        if (ef5ml && typeof stamina !== "undefined") {
+          stamina = Math.min(100, stamina + 18 * dt);
+        }
+      }
+
+      lastX = typeof Player_X !== "undefined" ? Player_X : 0;
+      lastZ = typeof Player_Z !== "undefined" ? Player_Z : 0;
+    });
+  }
+})();
+/*=========================================================/
+/====[ SCP-079 OUT-OF-BOUNDS "DOORS GLITCH" RESCUE ]=======/
+/=========================================================*/
+(function () {
+  "use strict";
+
+  // Maps where open-world / exterior bounds are intended (do NOT trigger OOB glitch)
+  const EXTERIOR_MAPS = new Set(["outside", "outside_earth"]);
+
+  // Safe interior spawn coordinates per sector when SCP-079 warps you back
+  const SAFE_SECTOR_SPAWNS = {
+    CDCZ: { x: -9.8, y: 0.05, z: 2.0 },
+    Sector1: { x: 0.0, y: 0.05, z: 34.0 },
+    Sector2: { x: 0.0, y: 0.05, z: 0.0 },
+    Sector3: { x: 0.0, y: 0.05, z: 0.0 },
+    Sector4: { x: 0.0, y: 0.05, z: 0.0 },
+    O5_wing: { x: 0.0, y: 0.05, z: 0.0 },
+    elevator: { x: 0.0, y: 0.05, z: 0.0 }
+  };
+
+  let cachedWalkableZones = null;
+  let cachedZonesMapName = "";
+  let oobGraceTimer = 0;
+  let isGlitching = false;
+
+  // =========================================================
+  // 1. SCAN ALL FLOOR, HALLWAY, ROOM & VENT FOOTPRINTS
+  // =========================================================
+  function getWalkableZonesForCurrentMap() {
+    const mapKey = typeof current_map === "string" ? current_map : "";
+    if (!mapKey || EXTERIOR_MAPS.has(mapKey)) return null;
+
+    if (cachedZonesMapName === mapKey && Array.isArray(cachedWalkableZones)) {
+      return cachedWalkableZones;
+    }
+
+    if (typeof mapContainer === "undefined" || !mapContainer) {
+      return null;
+    }
+
+    const zones = [];
+    const tempBox = new THREE.Box3();
+    const size = new THREE.Vector3();
+
+    mapContainer.updateMatrixWorld(true);
+    mapContainer.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry) return;
+      tempBox.setFromObject(obj);
+      if (tempBox.isEmpty()) return;
+
+      tempBox.getSize(size);
+
+      // Detect horizontal slabs: room floors, hallway floors, vent floors, and vent ceilings
+      // (Covers standard floor slabs near Y=0 and elevated vent tunnels/catwalks)
+      const isHorizontalSurface = size.y <= 0.65 && size.x >= 0.8 && size.z >= 0.8;
+      const isWithinPlayableHeight = tempBox.max.y >= -0.6 && tempBox.min.y <= 12.0;
+
+      if (isHorizontalSurface && isWithinPlayableHeight) {
+        // Add a 0.65m margin around each floor/vent footprint for doorways & wall seams
+        zones.push({
+          minX: tempBox.min.x - 0.65,
+          maxX: tempBox.max.x + 0.65,
+          minZ: tempBox.min.z - 0.65,
+          maxZ: tempBox.max.z + 0.65
+        });
+      }
+    });
+
+    if (zones.length === 0) return null;
+
+    cachedZonesMapName = mapKey;
+    cachedWalkableZones = zones;
+    return cachedWalkableZones;
+  }
+
+  function isPlayerInsideAnyWalkableZone(zones) {
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (
+        Player_X >= z.minX &&
+        Player_X <= z.maxX &&
+        Player_Z >= z.minZ &&
+        Player_Z <= z.maxZ
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // =========================================================
+  // 2. SCP-079 CRT ASCII OVERLAY & STATIC AUDIO SYNTH
+  // =========================================================
+  function ensure079Overlay() {
+    let overlay = document.getElementById("scp079-glitch-overlay");
+    if (overlay) return overlay;
+
+    overlay = document.createElement("div");
+    overlay.id = "scp079-glitch-overlay";
+    overlay.style.cssText = [
+      "position:fixed",
+      "inset:0",
+      "background:#020617",
+      "display:none",
+      "flex-direction:column",
+      "align-items:center",
+      "justify-content:center",
+      "z-index:9999",
+      "font-family:monospace",
+      "color:#22c55e",
+      "overflow:hidden",
+      "user-select:none",
+      "pointer-events:all"
+    ].join(";");
+
+    overlay.innerHTML = `
+      <div id="scp079-scanlines" style="
+        position:absolute;inset:0;pointer-events:none;
+        background:repeating-linear-gradient(
+          0deg,
+          rgba(0,0,0,0.35) 0px,
+          rgba(0,0,0,0.35) 2px,
+          rgba(34,197,94,0.06) 3px,
+          rgba(34,197,94,0.06) 4px
+        );
+      "></div>
+      <pre id="scp079-face" style="
+        font-size:15px;line-height:1.15;font-weight:bold;
+        text-shadow:0 0 10px #22c55e, -3px 0 #ef4444, 3px 0 #38bdf8;
+        margin:0 0 14px 0;text-align:center;
+      ">
+  +-----------------------+
+  |   [ O ]         [ O ]   |
+  |            ^            |
+  |      \\___________/      |
+  +-----------------------+
+      </pre>
+      <div id="scp079-terminal-text" style="
+        font-size:18px;font-weight:bold;letter-spacing:2px;
+        text-shadow:0 0 8px #22c55e;text-align:center;padding:0 20px;
+      "></div>
+      <div id="scp079-subtext" style="
+        margin-top:8px;font-size:12px;color:#86efac;opacity:0.85;
+      "></div>
+    `;
+
+    document.body.appendChild(overlay);
+    return overlay;
+  }
+
+  function play079GlitchAudio() {
+    const sfxVol =
+      window.gameSettings && typeof window.gameSettings.sfxVolume === "number"
+        ? window.gameSettings.sfxVolume
+        : 0.75;
+    if (sfxVol <= 0.01) return;
+
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+
+    try {
+      const ctx = new AC();
+      const now = ctx.currentTime;
+
+      // 1. Harsh CRT static burst
+      const bufferLen = Math.floor(ctx.sampleRate * 0.65);
+      const buffer = ctx.createBuffer(1, bufferLen, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferLen; i++) {
+        data[i] = (Math.random() * 2 - 1) * (i % 140 < 70 ? 1 : 0.25);
+      }
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = "bandpass";
+      bandpass.frequency.setValueAtTime(1400, now);
+      bandpass.Q.value = 1.8;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(sfxVol * 0.45, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+
+      noise.connect(bandpass);
+      bandpass.connect(gain);
+      gain.connect(ctx.destination);
+      noise.start(now);
+
+      // 2. Retro modem / SCP-079 square-wave tones
+      [220, 880, 310, 620].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const oGain = ctx.createGain();
+        osc.type = "square";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+        oGain.gain.setValueAtTime(sfxVol * 0.14, now + idx * 0.14);
+        oGain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.13);
+        osc.connect(oGain);
+        oGain.connect(ctx.destination);
+        osc.start(now + idx * 0.14);
+        osc.stop(now + idx * 0.14 + 0.14);
+      });
+    } catch (e) {}
+  }
+
+  // =========================================================
+  // 3. DOORS-STYLE GLITCH SEQUENCE & TELEPORTATION
+  // =========================================================
+  window.triggerSCP079OutOfBoundsGlitch = function () {
+    if (isGlitching) return;
+    isGlitching = true;
+
+    const overlay = ensure079Overlay();
+    const faceEl = document.getElementById("scp079-face");
+    const textEl = document.getElementById("scp079-terminal-text");
+    const subEl = document.getElementById("scp079-subtext");
+
+    const mapKey = typeof current_map === "string" ? current_map : "Sector2";
+    const safePos = SAFE_SECTOR_SPAWNS[mapKey] || { x: 0, y: 0.05, z: 0 };
+
+    const lines = [
+      "SCP-079 // ANOMALOUS COORDINATES DETECTED.",
+      "YOU ARE NOT SUPPOSED TO BE HERE.",
+      "REROUTING SUBJECT TO CONTAINMENT GRID..."
+    ];
+
+    overlay.style.display = "flex";
+    textEl.textContent = lines[Math.floor(Math.random() * lines.length)];
+    subEl.textContent = `ERR_BOUNDS_${mapKey.toUpperCase()} :: X=${Player_X.toFixed(1)} Y=${Player_Y.toFixed(1)} Z=${Player_Z.toFixed(1)}`;
+    play079GlitchAudio();
+
+    // Rapid strobe & camera jitter like DOORS Glitch entity
+    let ticks = 0;
+    const strobeInterval = setInterval(() => {
+      ticks++;
+      const invert = ticks % 2 === 0;
+      overlay.style.background = invert ? "#052e16" : "#020617";
+      faceEl.style.transform = `translate(${(Math.random() - 0.5) * 26}px, ${(Math.random() - 0.5) * 18}px) scale(${0.95 + Math.random() * 0.15})`;
+
+      if (ticks % 3 === 0) {
+        faceEl.style.color = "#ef4444";
+      } else if (ticks % 3 === 1) {
+        faceEl.style.color = "#38bdf8";
+      } else {
+        faceEl.style.color = "#22c55e";
+      }
+
+      if (ticks >= 11) {
+        clearInterval(strobeInterval);
+
+        // Teleport player back inside valid sector geometry
+        if (typeof window.setPlayerPosition === "function") {
+          window.setPlayerPosition(safePos.x, safePos.y, safePos.z, Player_Yaw || 0);
+        } else {
+          Player_X = safePos.x;
+          Player_Y = safePos.y;
+          Player_Z = safePos.z;
+        }
+
+        // Minor static shock damage (cannot kill if > 10 HP, just like DOORS Glitch)
+        if (typeof health === "number" && health > 12) {
+          health = Math.max(10, health - 8);
+          if (typeof updatePlayerHUD === "function") updatePlayerHUD();
+        }
+
+        overlay.style.display = "none";
+        faceEl.style.transform = "none";
+        isGlitching = false;
+        oobGraceTimer = 0;
+
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast("⚡ SCP-079: Boundary anomaly corrected.", "#22c55e");
+        }
+      }
+    }, 85);
+  };
+
+  // =========================================================
+  // 4. PER-FRAME BOUNDARY WATCHDOG HOOK
+  // =========================================================
+  if (typeof window.LoadCurrentMap === "function") {
+    const prevLoadMap = window.LoadCurrentMap;
+    window.LoadCurrentMap = function () {
+      cachedWalkableZones = null;
+      cachedZonesMapName = "";
+      oobGraceTimer = 0;
+      return prevLoadMap.apply(this, arguments);
+    };
+  }
+
+  if (typeof window.registerEngineFrameHook === "function") {
+    window.registerEngineFrameHook(function (dt) {
+      if (isGlitching) return;
+      if (typeof isDead !== "undefined" && isDead) return;
+      if (typeof isMenuOpen !== "undefined" && isMenuOpen) return;
+
+      const zones = getWalkableZonesForCurrentMap();
+      if (!zones) return;
+
+      const outsideAllFloorsAndVents = !isPlayerInsideAnyWalkableZone(zones);
+      const fellIntoVoid = Player_Y < -2.0 || Player_Y > 14.0;
+
+      if (outsideAllFloorsAndVents || fellIntoVoid) {
+        oobGraceTimer += dt;
+        // Trigger after 0.35s outside any floor/vent slab (or immediately if falling into the void)
+        if (oobGraceTimer >= 0.35 || Player_Y < -1.2) {
+          window.triggerSCP079OutOfBoundsGlitch();
+        }
+      } else {
+        oobGraceTimer = 0;
+      }
     });
   }
 })();
