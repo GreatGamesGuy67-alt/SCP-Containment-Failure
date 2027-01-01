@@ -13043,7 +13043,7 @@ if (wi.userData?.isCafeteriaMeal) continue;
   "use strict";
 
   const MAX_CLIENTS = 2; // 1 Host + 2 Clients = 3 Players max
-  const SYNC_INTERVAL_MS = 50; // 20 Hz state sync
+  const SYNC_INTERVAL_MS = 33; // 30 Hz state sync
   const RANDOM_NAMES = ["Subject-409", "Agent-Vance", "Dr-Mercer", "Spec-Keller", "D-9341", "Operative-7"];
 
   const mp = {
