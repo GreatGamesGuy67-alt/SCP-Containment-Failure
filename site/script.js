@@ -1261,15 +1261,20 @@ function getEyeHeight() {
 
 function canStandUp() {
   if (!Array.isArray(window.mapColliders)) return true;
-  const standRadius = 0.36;
+  const standRadius = 0.34;
   const baseY = typeof Player_Y !== "undefined" ? Player_Y : 0;
-  const standTopY = baseY + 1.95;
+  const standTopY = baseY + 1.85;
+  const box = new THREE.Box3();
 
   for (let i = 0; i < window.mapColliders.length; i++) {
     const col = window.mapColliders[i];
-    if (!col || (col.position && col.position.y < -2.0)) continue;
-    const box = new THREE.Box3().setFromObject(col);
-    if (box.max.y <= baseY + 0.90 || box.min.y >= standTopY) continue;
+    if (!col || !col.parent || (col.position && col.position.y < -2.0)) continue;
+
+    col.updateWorldMatrix(true, false);
+    box.setFromObject(col);
+    if (box.isEmpty()) continue;
+
+    if (box.max.y <= baseY + 0.95 || box.min.y >= standTopY) continue;
 
     const closestX = Math.max(box.min.x, Math.min(Player_X, box.max.x));
     const closestZ = Math.max(box.min.z, Math.min(Player_Z, box.max.z));
@@ -1290,15 +1295,22 @@ function resolvePlayerCollisions(nextX, nextZ) {
   if (!Array.isArray(window.mapColliders)) return { x: rx, z: rz };
 
   const baseY = typeof Player_Y !== "undefined" ? Player_Y : 0;
-  const playerTopY = baseY + (isCrouching ? 0.90 : 1.95);
+  const playerTopY = baseY + (isCrouching ? 0.95 : 1.85);
+  const box = new THREE.Box3();
 
   for (let i = 0; i < window.mapColliders.length; i++) {
     const col = window.mapColliders[i];
-    if (!col || (col.position && col.position.y < -2.0)) continue;
+    if (!col || !col.parent || (col.position && col.position.y < -2.0)) continue;
 
-    const box = new THREE.Box3().setFromObject(col);
-    if (box.max.y <= baseY + 0.08 || box.min.y >= playerTopY) continue;
+    col.updateWorldMatrix(true, false);
+    box.setFromObject(col);
+    if (box.isEmpty()) continue;
 
+    // Ignore thin floor/catwalk slabs under the player's feet so you can walk over them
+    const slabHeight = box.max.y - box.min.y;
+    if (slabHeight <= 0.45 && box.max.y <= baseY + 0.35) continue;
+
+    if (box.max.y <= baseY + 0.14 || box.min.y >= playerTopY) continue;
 
     const closestX = Math.max(box.min.x, Math.min(rx, box.max.x));
     const closestZ = Math.max(box.min.z, Math.min(rz, box.max.z));
@@ -1326,6 +1338,54 @@ function resolvePlayerCollisions(nextX, nextZ) {
     }
   }
   return { x: rx, z: rz };
+}
+
+function resolveVerticalCollisions(prevY, nextY) {
+  let groundY = 0;
+  let hitCeiling = false;
+
+  if (Array.isArray(window.mapColliders)) {
+    const radius = isCrouching ? 0.26 : 0.36;
+    const headClearance = getEyeHeight() + 0.14;
+    const box = new THREE.Box3();
+
+    for (let i = 0; i < window.mapColliders.length; i++) {
+      const col = window.mapColliders[i];
+      if (!col || !col.parent || (col.position && col.position.y < -2.0)) continue;
+
+      col.updateWorldMatrix(true, false);
+      box.setFromObject(col);
+      if (box.isEmpty()) continue;
+
+      const closestX = Math.max(box.min.x, Math.min(Player_X, box.max.x));
+      const closestZ = Math.max(box.min.z, Math.min(Player_Z, box.max.z));
+      const dx = Player_X - closestX;
+      const dz = Player_Z - closestZ;
+      if (dx * dx + dz * dz >= radius * radius) continue;
+
+      // Land on top of tables, crates, stairs, catwalks, and elevator decks
+      if (velocityY <= 0 && prevY >= box.max.y - 0.25 && nextY <= box.max.y + 0.02) {
+        if (box.max.y > groundY) {
+          groundY = box.max.y;
+        }
+      }
+
+      // Stop head against ceilings and low vent roofs when jumping
+      if (velocityY > 0 && prevY + headClearance <= box.min.y + 0.12 && nextY + headClearance >= box.min.y) {
+        nextY = box.min.y - headClearance;
+        hitCeiling = true;
+      }
+    }
+  }
+
+  if (hitCeiling && velocityY > 0) {
+    velocityY = 0;
+  }
+
+  if (nextY <= groundY) {
+    return { y: groundY, grounded: true };
+  }
+  return { y: nextY, grounded: false };
 }
 
 function updatePlayerMovement(dt) {
@@ -1365,12 +1425,13 @@ const colaBoost = scp207Count > 0 ? 1.0 + Math.min(0.75, scp207Count * 0.35) : 1
     Player_Z = resolved.z;
   }
 
+  const prevY = Player_Y;
   velocityY += GRAVITY * dt;
-  Player_Y += velocityY * dt;
-  if (Player_Y <= 0) {
-    Player_Y = 0;
+  const vert = resolveVerticalCollisions(prevY, Player_Y + velocityY * dt);
+  Player_Y = vert.y;
+  isGrounded = vert.grounded;
+  if (isGrounded && velocityY < 0) {
     velocityY = 0;
-    isGrounded = true;
   }
 
   camera.position.set(Player_X, Player_Y + getEyeHeight(), Player_Z);
