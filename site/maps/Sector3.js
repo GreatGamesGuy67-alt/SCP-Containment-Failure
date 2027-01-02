@@ -1651,13 +1651,13 @@
       window.spawnNPC("scientest", 5.2, CATWALK_Y + 0.05, -29.0, { name: "Dr. Hamm (049 Deck)" });
     }
 
-    // 10. PER-FRAME CATWALK FLOOR, DOORS AUTO-CLOSE & SLIDING VENTS
+        // 10. PER-FRAME CATWALK FLOOR, DOORS AUTO-CLOSE & SLIDING VENTS
     let trailSpawnTimer = 0;
 
     function updateSector3Frame(dt) {
       if (typeof current_map !== "undefined" && current_map !== "Sector3") return;
 
-      // Catwalk & Freight Elevator Y support
+      // Catwalk & Freight Elevator Y support (snaps flush to deckY so script.js stays grounded)
       if (typeof Player_X !== "undefined" && typeof Player_Z !== "undefined" && typeof Player_Y !== "undefined") {
         let supportedDeckY = null;
 
@@ -1666,8 +1666,8 @@
           const cz = atriumElevator.cage.position.z;
           const deckY = atriumElevator.cage.position.y;
           if (Math.abs(Player_X - cx) <= 1.45 && Math.abs(Player_Z - cz) <= 1.45) {
-            if (Player_Y >= deckY - 0.45 && Player_Y <= deckY + 1.2) {
-              supportedDeckY = deckY + 0.04;
+            if (Player_Y >= deckY - 0.45 && Player_Y <= deckY + 0.25) {
+              supportedDeckY = deckY;
             }
           }
         }
@@ -1676,15 +1676,15 @@
           for (let i = 0; i < catwalkDecks.length; i++) {
             const z = catwalkDecks[i];
             if (Player_X >= z.minX && Player_X <= z.maxX && Player_Z >= z.minZ && Player_Z <= z.maxZ) {
-              if (Player_Y >= z.deckY - 0.55 && Player_Y <= z.deckY + 0.65) {
-                supportedDeckY = z.deckY + 0.04;
+              if (Player_Y >= z.deckY - 0.55 && Player_Y <= z.deckY + 0.12) {
+                supportedDeckY = z.deckY;
                 break;
               }
             }
           }
         }
 
-        if (supportedDeckY !== null && Player_Y <= supportedDeckY + 0.08) {
+        if (supportedDeckY !== null && Player_Y <= supportedDeckY + 0.04) {
           Player_Y = supportedDeckY;
           if (typeof velocityY !== "undefined" && velocityY < 0) velocityY = 0;
           if (typeof isGrounded !== "undefined") isGrounded = true;
@@ -1790,6 +1790,11 @@
     }
 
     if (typeof window.registerEngineFrameHook === "function") {
+      if (window._activeSector3Hook && Array.isArray(window.engineFrameHooks)) {
+        const oldIdx = window.engineFrameHooks.indexOf(window._activeSector3Hook);
+        if (oldIdx !== -1) window.engineFrameHooks.splice(oldIdx, 1);
+      }
+      window._activeSector3Hook = updateSector3Frame;
       window.registerEngineFrameHook(updateSector3Frame);
     }
 
