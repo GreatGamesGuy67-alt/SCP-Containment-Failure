@@ -968,10 +968,10 @@
     const buildLeaf = (sideSign) => {
       const leaf = new THREE.Group();
       leaf.position.set(sideSign * 0.85, 0, 0);
-      addBox(leaf, 1.70, 3.42, 0.36, 0, 1.71, 0, MAT.doorMetal, true);
-      addBox(leaf, 1.42, 1.30, 0.42, 0, 2.50, 0, MAT.doorDark, false);
-      addBox(leaf, 1.42, 1.18, 0.42, 0, 0.88, 0, MAT.doorDark, false);
-      addBox(leaf, 1.60, 0.08, 0.46, 0, 1.71, 0, MAT.hazardYellow, false, false);
+       addBox(leaf, 1.70, 3.42, 0.22, 0, 1.71, 0, MAT.doorMetal, true);
+   addBox(leaf, 1.42, 1.30, 0.26, 0, 2.50, 0, MAT.doorDark, false);
+   addBox(leaf, 1.42, 1.18, 0.26, 0, 0.88, 0, MAT.doorDark, false);
+   addBox(leaf, 1.60, 0.08, 0.28, 0, 1.71, 0, MAT.hazardYellow, false, false);
       const piston = addCyl(leaf, 0.055, 0.055, 0.85, 14, -sideSign * 0.45, 2.5, 0, MAT.chrome, false);
       piston.rotation.z = Math.PI / 2;
       return leaf;
@@ -1148,9 +1148,7 @@
     const atriumH = 12.6;
     const hw = atriumSize / 2;
 
-    addTiledFloor(parent, atriumSize, atriumSize, cx, cz, MAT.floorTile, 0, 3.0);
-    addBox(parent, 5.4, 0.08, 5.4, cx - 5.2, 0.04, cz - 5.2, MAT.grateCatwalk, true, false);
-    addBox(parent, 5.4, 0.08, 5.4, cx + 5.2, 0.04, cz + 5.2, MAT.grateCatwalk, true, false);
+      addTiledFloor(parent, atriumSize, atriumSize, cx, cz, MAT.floorTile, 0, 3.0);
 
     addBox(parent, atriumSize, 0.45, atriumSize, cx, atriumH + 0.225, cz, MAT.ceiling, true, false);
     addBox(parent, atriumSize - 1.0, 0.42, 0.65, cx, atriumH - 0.6, cz, MAT.hazardYellow, false);
@@ -1637,18 +1635,26 @@
     buildRandomHallDoor(mapContainer, picked.x, picked.z, picked.rotY, picked.title, picked.item, picked.cx, picked.cz);
 
     // 9. ROAMING ANOMALIES & SECTOR 3 SECURITY / SCIENCE ROSTER
+       // 9. ROAMING ANOMALIES & SECTOR 3 SECURITY / SCIENCE ROSTER
     if (typeof window.spawnNPC === "function") {
       window.spawnNPC("scp999", -3.5, 0, 2.5, { name: "SCP-999" });
       window.spawnNPC("scp131a", -6.0, 0, -4.0, { name: "SCP-131-A" });
       window.spawnNPC("scp131b", 6.0, 0, -4.0, { name: "SCP-131-B" });
 
+      // West Transit & Atrium Guards (immediately visible on entry)
       window.spawnNPC("guard", -11.5, 0, -5.5, { name: "MCZ-Booth-Officer" });
       window.spawnNPC("guard", -18.0, 0, 0.0, { name: "MCZ-West-Guard" });
-      window.spawnNPC("NU-7", 14.0, 0, -12.0, { name: "Nu7-Sergeant-Alpha" });
+      window.spawnNPC("guard", -4.5, 0, -4.5, { name: "MCZ-Atrium-Guard" });
+
+      // Roaming Scientists & Task Force Units across Atrium, North & East Wings
+      window.spawnNPC("scientest", 4.0, 0, -3.0, { name: "Dr. Langford (MCZ)" });
+      window.spawnNPC("scientest", 0.0, 0, -15.0, { name: "Dr. Gears (North Wing)" });
+      window.spawnNPC("scientest", 5.2, CATWALK_Y, -29.0, { name: "Dr. Hamm (049 Deck)" });
+
+      window.spawnNPC("NU-7", 14.0, 0, 0.0, { name: "Nu7-Sergeant-Alpha" });
       window.spawnNPC("NU-7", 28.0, 0, 0.0, { name: "Nu7-Turret-Guard" });
-      window.spawnNPC("beta7", 0.0, 0, 16.0, { name: "Beta7-Bio-Lead" });
+      window.spawnNPC("beta7", 0.0, 0, 15.0, { name: "Beta7-Bio-Lead" });
       window.spawnNPC("beta7", 13.5, 0, 41.0, { name: "Beta7-Synthesis-Spec" });
-      window.spawnNPC("scientest", 5.2, CATWALK_Y + 0.05, -29.0, { name: "Dr. Hamm (049 Deck)" });
     }
 
         // 10. PER-FRAME CATWALK FLOOR, DOORS AUTO-CLOSE & SLIDING VENTS
@@ -1719,8 +1725,8 @@
           d.leafGroup.position.x += (targetX - d.leafGroup.position.x) * Math.min(1, dt * 6);
           d.leafGroup.updateMatrixWorld(true);
         } else {
-          const targetL = d.isOpen ? -2.55 : -0.85;
-          const targetR = d.isOpen ? 2.55 : 0.85;
+                const targetL = d.isOpen ? -2.65 : -0.85;
+       const targetR = d.isOpen ? 2.65 : 0.85;
           d.leftGroup.position.x += (targetL - d.leftGroup.position.x) * Math.min(1, dt * 5);
           d.rightGroup.position.x += (targetR - d.rightGroup.position.x) * Math.min(1, dt * 5);
           d.leftGroup.updateMatrixWorld(true);
