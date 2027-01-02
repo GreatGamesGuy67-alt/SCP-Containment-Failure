@@ -1,4 +1,4 @@
-/*=========================================================/
+\/*=========================================================/
 /=====[ MAPS / SECTOR3.JS - ULTRA HIGH-POLY MCZ/HCZ ]======/
 /====[ Heavy Containment & Biohazard Wing - Site-19 ]======/
 /=========================================================*/
@@ -1122,9 +1122,18 @@
     addBox(parent, bw, HALL_H - 3.0, 0.40, bx, 3.0 + (HALL_H - 3.0) / 2, bz + bd / 2, MAT.wallPrimary, true);
     makeSignPlane(parent, "HCZ GUARD BOOTH", "SECURITY CHECKPOINT", "#f59e0b", 2.4, 0.62, bx, 3.55, bz + bd / 2 + 0.22, 0);
 
-    addBox(parent, 0.40, 1.15, bd, bx + bw / 2, 0.575, bz, MAT.darkBeam, true);
-    addReinforcedGlassPane(parent, bd, 1.85, bx + bw / 2, 2.08, bz, true, true);
-    addBox(parent, 0.40, HALL_H - 3.0, bd, bx + bw / 2, 3.0 + (HALL_H - 3.0) / 2, bz, MAT.wallPrimary, true);
+     // East wall of Guard Booth: observation window on North half + unlocked sliding booth door on South half
+ addBox(parent, 0.40, 1.15, 2.4, bx + bw / 2, 0.575, bz - 1.1, MAT.darkBeam, true);
+ addReinforcedGlassPane(parent, 2.4, 1.85, bx + bw / 2, 2.08, bz - 1.1, true, true);
+ addBox(parent, 0.40, HALL_H - 3.0, bd, bx + bw / 2, 3.0 + (HALL_H - 3.0) / 2, bz, MAT.wallPrimary, true);
+
+ const boothDoorLeaf = addBox(parent, 0.16, 2.98, 2.0, bx + bw / 2, 1.49, bz + 1.2, MAT.doorMetal, true);
+ const boothDoorState = { singleLeaf: true, leafGroup: boothDoorLeaf, isOpen: false, timer: 0, autoClose: true };
+ boothDoorLeaf.userData.onInteract = () => {
+   boothDoorState.isOpen = !boothDoorState.isOpen;
+   boothDoorState.timer = boothDoorState.isOpen ? 6.0 : 0;
+ };
+ sector3Doors.push(boothDoorState);
 
     addBox(parent, 2.8, 0.88, 0.85, bx - 0.7, 0.44, bz + 1.45, MAT.darkBeam, true);
     addBox(parent, 2.9, 0.06, 0.92, bx - 0.7, 0.91, bz + 1.45, MAT.chrome, false);
@@ -1514,6 +1523,10 @@
     buildHallSegment(mapContainer, -18.0 - hw, 0, -37.0, 0, MAT.stripeAmber);
     addIndustrialWall(mapContainer, HALL_W, HALL_H, -37.0, 0, true, MAT.stripeAmber, 1);
 
+        if (typeof window.summonItem === "function") {
+      window.summonItem("level2card", -26.0, 0.25, -2.2);
+    }
+
     buildHydraulicBlastDoor(
       mapContainer,
       -32.0,
@@ -1529,7 +1542,7 @@
           if (typeof window.SwitchSector === "function") {
             window.SwitchSector("Sector2", -22.5, 0.05, 0, -Math.PI / 2);
           }
-        }, 900);
+        }, 1700);
       }
     );
 
@@ -1554,21 +1567,21 @@
 
     buildSCP049Chamber(mapContainer, 11.0, -29.0);
 
-    // 6. SOUTH WING -> BIOHAZARD HUB, SLIDING CROUCH VENT & 008 / 500-1
-    buildHallSegment(mapContainer, 0, 9.0, 0, 20.0 - hw, MAT.stripeBio);
-    buildJunction(mapContainer, 0, 20.0, { N: true, S: true, E: false, W: false }, MAT.stripeBio);
-    addBox(mapContainer, 5.8, 0.02, 0.45, 0, 0.015, 22.2, MAT.hazardYellow, false, false);
-    addBox(mapContainer, 5.8, 0.02, 0.45, 0, 0.015, 22.8, MAT.darkBeam, false, false);
+     // 6. SOUTH WING -> BIOHAZARD HUB, SLIDING CROUCH VENT & 008 / 500-1
+ buildHallSegment(mapContainer, 0, 9.0, 0, 20.0 - hw, MAT.stripeBio);
+ buildJunction(mapContainer, 0, 20.0, { N: true, S: true, E: false, W: true }, MAT.stripeBio);
+ addWallWithSlidingVent(mapContainer, HALL_W, HALL_H, -hw - 0.22, 20.0, 20.0, true, MAT.stripeBio, 1, "Biohazard Hub Vent");
+ addBox(mapContainer, 5.8, 0.02, 0.45, 0, 0.015, 22.2, MAT.hazardYellow, false, false);
+ addBox(mapContainer, 5.8, 0.02, 0.45, 0, 0.015, 22.8, MAT.darkBeam, false, false);
 
-    buildBiohazardWing(mapContainer, 0, 36.8);
+ buildBiohazardWing(mapContainer, 0, 36.8);
 
-    // Crouch Vent Duct connecting Biohazard Hub (-3.2, 20.0) into SCP-008 Vault (-8.0, 40.8)
-    buildCrouchVentTunnel(mapContainer, -3.42, 20.0, -12.0 + 0.79, 20.0, 0.0);
-    buildCrouchVentElbow(mapContainer, -12.0, 20.0, { N: false, S: true, E: true, W: false }, 0.0);
-    buildCrouchVentTunnel(mapContainer, -12.0, 20.0 + 0.79, -12.0, 40.8 - 0.79, 0.0);
-    buildCrouchVentElbow(mapContainer, -12.0, 40.8, { N: true, S: false, E: true, W: false }, 0.0);
-    buildCrouchVentTunnel(mapContainer, -12.0 + 0.79, 40.8, -8.0, 40.8, 0.0);
-    buildSlidingVentGrate(mapContainer, -3.2, 20.0, Math.PI / 2, "Biohazard Hub Vent");
+ // Crouch Vent Duct connecting Biohazard Hub (-3.42, 20.0) into SCP-008 Vault (-8.0, 40.8)
+ buildCrouchVentTunnel(mapContainer, -3.42, 20.0, -12.0 + 0.79, 20.0, 0.0);
+ buildCrouchVentElbow(mapContainer, -12.0, 20.0, { N: false, S: true, E: true, W: false }, 0.0);
+ buildCrouchVentTunnel(mapContainer, -12.0, 20.0 + 0.79, -12.0, 40.8 - 0.79, 0.0);
+ buildCrouchVentElbow(mapContainer, -12.0, 40.8, { N: true, S: false, E: true, W: false }, 0.0);
+ buildCrouchVentTunnel(mapContainer, -12.0 + 0.79, 40.8, -8.0, 40.8, 0.0);
 
     // 7. EAST WING -> ENCLOSED ELEVATOR VESTIBULE (L2) & SECTOR 4 AIRLOCK VESTIBULE (L3)
     buildHallSegment(mapContainer, 9.0, 0, 22.0 - hw, 0, MAT.stripeRed);
