@@ -1,5 +1,5 @@
 /*=========================================================/
-/========[ MAPS / SECTOR3.JS - HIGH POLY MCZ / HCZ ]=======/
+/=====[ MAPS / SECTOR3.JS - ULTRA HIGH-POLY MCZ/HCZ ]======/
 /====[ Heavy Containment & Biohazard Wing - Site-19 ]======/
 /=========================================================*/
 
@@ -11,16 +11,17 @@
   const CATWALK_Y = 3.2;
 
   let sector3Doors = [];
-  let sector3Vents = [];
+  let sector3VentGrates = [];
   let atriumElevator = null;
   let scp096OuterDoor = null;
   let scp096InnerDoor = null;
   let bioAirlockDoor1 = null;
   let bioAirlockDoor2 = null;
   let scp999Trails = [];
+  let catwalkDeckZones = [];
 
   // =========================================================
-  // 1. PROCEDURAL TEXTURES, SOBEL BUMPMAPS & PNG ASSET LOADERS
+  // 1. PROCEDURAL TEXTURES, SOBEL BUMPMAPS & ROOT PNG LOADERS
   // =========================================================
   function createFloorTileTexture(baseHex, groutHex, accentHex, repeatX, repeatZ) {
     const c = document.createElement("canvas");
@@ -31,7 +32,7 @@
     ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, 512, 512);
 
-    for (let i = 0; i < 2600; i++) {
+    for (let i = 0; i < 2800; i++) {
       const gx = Math.random() * 512;
       const gy = Math.random() * 512;
       ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.06)";
@@ -127,7 +128,6 @@
     return tex;
   }
 
-  // Generates a Sobel tangent-space normalMap + greyscale bumpMap from any canvas
   function createBumpAndNormalMaps(sourceCanvas, strength = 2.8) {
     const w = sourceCanvas.width;
     const h = sourceCanvas.height;
@@ -219,6 +219,7 @@
       colorTex.minFilter = THREE.LinearMipmapLinearFilter;
       colorTex.magFilter = THREE.LinearFilter;
       colorTex.generateMipmaps = true;
+      colorTex.colorSpace = THREE.SRGBColorSpace;
       colorTex.needsUpdate = true;
 
       const { bumpTex, normalTex } = createBumpAndNormalMaps(c, bumpStrength);
@@ -233,7 +234,6 @@
     img.src = paths[0];
   }
 
-  // Initialize materials with procedural fallback maps so bump/normal relief is active immediately
   const fallbackWallCanvas = createFallbackWallCanvas();
   const fallbackWallTex = new THREE.CanvasTexture(fallbackWallCanvas);
   fallbackWallTex.wrapS = THREE.RepeatWrapping;
@@ -300,9 +300,17 @@
       depthWrite: false
     }),
     airtightSteel: new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.92,
-      metalness: 0.15
+      color: 0x090d16,
+      roughness: 0.94,
+      metalness: 0.12
+    }),
+    ventGalvanized: new THREE.MeshStandardMaterial({
+      map: fallbackWallTex,
+      bumpMap: fallbackMaps.bumpTex,
+      bumpScale: 0.03,
+      color: 0x64748b,
+      roughness: 0.28,
+      metalness: 0.88
     }),
     darkBeam: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.38, metalness: 0.82 }),
     chrome: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.14, metalness: 0.95 }),
@@ -320,12 +328,12 @@
     emissiveTube: new THREE.MeshBasicMaterial({ color: 0xf8fafc }),
     screenGlow: new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
     bioGlow: new THREE.MeshBasicMaterial({ color: 0x22c55e }),
-    alarmRed: new THREE.MeshBasicMaterial({ color: 0xef4444 })
+    alarmRed: new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+    amberGlow: new THREE.MeshBasicMaterial({ color: 0xf59e0b })
   };
 
-  // Load real PNG textures + generate matching Bump & Normal maps for wall.png and ceiling.png
-  loadPngWithMaps(["../assets/wall.png", "../../assets/wall.png", "assets/wall.png"], (col, bump, norm) => {
-    [MAT.wallPrimary, MAT.wallLower].forEach((m) => {
+  loadPngWithMaps(["../assets/wall.png", "../../assets/wall.png", "/assets/wall.png", "assets/wall.png"], (col, bump, norm) => {
+    [MAT.wallPrimary, MAT.wallLower, MAT.ventGalvanized].forEach((m) => {
       m.map = col;
       m.bumpMap = bump;
       m.bumpScale = 0.05;
@@ -335,7 +343,7 @@
     });
   }, 256, 3.0);
 
-  loadPngWithMaps(["../assets/ceiling.png", "../../assets/ceiling.png", "assets/ceiling.png"], (col, bump, norm) => {
+  loadPngWithMaps(["../assets/ceiling.png", "../../assets/ceiling.png", "/assets/ceiling.png", "assets/ceiling.png"], (col, bump, norm) => {
     MAT.ceiling.color.setHex(0xffffff);
     MAT.ceiling.map = col;
     MAT.ceiling.bumpMap = bump;
@@ -345,7 +353,7 @@
     MAT.ceiling.needsUpdate = true;
   }, 256, 2.2);
 
-  loadPngWithMaps(["../assets/grate_catwalk.png", "../../assets/grate_catwalk.png", "assets/grate_catwalk.png"], (col, bump) => {
+  loadPngWithMaps(["../assets/catwalk_grate.png", "../../assets/catwalk_grate.png", "/assets/catwalk_grate.png", "assets/catwalk_grate.png", "../assets/grate_catwalk.png"], (col, bump) => {
     MAT.grateCatwalk.color.setHex(0xffffff);
     MAT.grateCatwalk.map = col;
     MAT.grateCatwalk.bumpMap = bump;
@@ -355,7 +363,7 @@
     MAT.grateCatwalk.needsUpdate = true;
   }, 256, 2.0);
 
-  loadPngWithMaps(["../assets/glass.png", "../../assets/glass.png", "assets/glass.png"], (col) => {
+  loadPngWithMaps(["../assets/glass.png", "../../assets/glass.png", "/assets/glass.png", "assets/glass.png"], (col) => {
     col.wrapS = THREE.ClampToEdgeWrapping;
     col.wrapT = THREE.ClampToEdgeWrapping;
     MAT.glass.color.setHex(0xffffff);
@@ -394,7 +402,7 @@
 
   function addBox(parent, w, h, d, x, y, z, mat, solid = true, castShadow = true) {
     const geom = new THREE.BoxGeometry(w, h, d);
-    if (mat === MAT.wallPrimary || mat === MAT.wallLower || mat === MAT.ceiling || mat === MAT.grateCatwalk) {
+    if (mat === MAT.wallPrimary || mat === MAT.wallLower || mat === MAT.ceiling || mat === MAT.grateCatwalk || mat === MAT.ventGalvanized) {
       applyBoxUVTiling(geom, w, h, d, mat === MAT.grateCatwalk ? 1.2 : 1.5);
     }
     const mesh = new THREE.Mesh(geom, mat);
@@ -430,23 +438,106 @@
     return addBox(parent, w, 0.4, d, cx, yTop - 0.2, cz, mat, true, false);
   }
 
-  // Beveled Industrial Wall with wall.png bump/normal maps, cable tray & hazard trim
+  // High-poly industrial wall with beveled dado rail, conduit pipes, cable trays, and riveted steel pilasters
   function addIndustrialWall(parent, len, h, x, z, isNS, stripeMat = MAT.stripeRed, inwardSign = 1, yBase = 0) {
-    const yMid = yBase + h / 2;
     if (isNS) {
       addBox(parent, 0.44, 1.45, len, x, yBase + 0.725, z, MAT.wallLower, true);
       addBox(parent, 0.48, 0.22, len, x + inwardSign * 0.02, yBase + 1.56, z, stripeMat, false);
       addBox(parent, 0.44, h - 1.67, len, x, yBase + 1.67 + (h - 1.67) / 2, z, MAT.wallPrimary, true);
-      // Cable tray & steel baseboard
-      addBox(parent, 0.12, 0.14, len, x + inwardSign * 0.25, yBase + 2.65, z, MAT.darkBeam, false);
+      addBox(parent, 0.14, 0.14, len, x + inwardSign * 0.25, yBase + 2.65, z, MAT.darkBeam, false);
       addBox(parent, 0.09, 0.22, len, x + inwardSign * 0.24, yBase + 0.11, z, MAT.darkBeam, false);
+      const conduit = addCyl(parent, 0.032, 0.032, len, 10, x + inwardSign * 0.25, yBase + 2.82, z, MAT.chrome, false);
+      conduit.rotation.x = Math.PI / 2;
     } else {
       addBox(parent, len, 1.45, 0.44, x, yBase + 0.725, z, MAT.wallLower, true);
       addBox(parent, len, 0.22, 0.48, x, yBase + 1.56, z + inwardSign * 0.02, stripeMat, false);
       addBox(parent, len, h - 1.67, 0.44, x, yBase + 1.67 + (h - 1.67) / 2, z, MAT.wallPrimary, true);
-      addBox(parent, len, 0.14, 0.12, x, yBase + 2.65, z + inwardSign * 0.25, MAT.darkBeam, false);
+      addBox(parent, len, 0.14, 0.14, x, yBase + 2.65, z + inwardSign * 0.25, MAT.darkBeam, false);
       addBox(parent, len, 0.22, 0.09, x, yBase + 0.11, z + inwardSign * 0.24, MAT.darkBeam, false);
+      const conduit = addCyl(parent, 0.032, 0.032, len, 10, x, yBase + 2.82, z + inwardSign * 0.25, MAT.chrome, false);
+      conduit.rotation.z = Math.PI / 2;
     }
+  }
+
+  // Wall with a 1.32m tall x 1.54m wide crouch-accessible vent cutout + adjustable hinged vent grate ([E])
+  function addWallWithCrouchVent(parent, len, h, wallCoord, centerCoord, cutoutCoord, isNS, stripeMat, inwardSign, ventLabel) {
+    const cutW = 1.54;
+    const cutH = 1.32;
+    const halfLen = len / 2;
+    const minC = centerCoord - halfLen;
+    const maxC = centerCoord + halfLen;
+    const leftLen = Math.max(0, (cutoutCoord - cutW / 2) - minC);
+    const rightLen = Math.max(0, maxC - (cutoutCoord + cutW / 2));
+
+    if (leftLen > 0.05) {
+      const lc = minC + leftLen / 2;
+      addIndustrialWall(parent, leftLen, h, isNS ? wallCoord : lc, isNS ? lc : wallCoord, isNS, stripeMat, inwardSign);
+    }
+    if (rightLen > 0.05) {
+      const rc = maxC - rightLen / 2;
+      addIndustrialWall(parent, rightLen, h, isNS ? wallCoord : rc, isNS ? rc : wallCoord, isNS, stripeMat, inwardSign);
+    }
+
+    const headerH = h - cutH;
+    const headerY = cutH + headerH / 2;
+    if (isNS) {
+      addBox(parent, 0.48, 0.22, cutW, wallCoord + inwardSign * 0.02, 1.56, cutoutCoord, stripeMat, false);
+      addBox(parent, 0.44, headerH, cutW, wallCoord, headerY, cutoutCoord, MAT.wallPrimary, true);
+      addBox(parent, 0.52, 0.09, cutW + 0.18, wallCoord, cutH + 0.045, cutoutCoord, MAT.chrome, false);
+      addBox(parent, 0.52, cutH, 0.09, wallCoord, cutH / 2, cutoutCoord - cutW / 2 - 0.045, MAT.chrome, false);
+      addBox(parent, 0.52, cutH, 0.09, wallCoord, cutH / 2, cutoutCoord + cutW / 2 + 0.045, MAT.chrome, false);
+    } else {
+      addBox(parent, cutW, 0.22, 0.48, cutoutCoord, 1.56, wallCoord + inwardSign * 0.02, stripeMat, false);
+      addBox(parent, cutW, headerH, 0.44, cutoutCoord, headerY, wallCoord, MAT.wallPrimary, true);
+      addBox(parent, cutW + 0.18, 0.09, 0.52, cutoutCoord, cutH + 0.045, wallCoord, MAT.chrome, false);
+      addBox(parent, 0.09, cutH, 0.52, cutoutCoord - cutW / 2 - 0.045, cutH / 2, wallCoord, MAT.chrome, false);
+      addBox(parent, 0.09, cutH, 0.52, cutoutCoord + cutW / 2 + 0.045, cutH / 2, wallCoord, MAT.chrome, false);
+    }
+
+    // Adjustable Hinged Louvered Vent Grate ([E] toggles between Closed 0° and Open 105° so player fits crouching!)
+    const gratePivot = new THREE.Group();
+    if (isNS) {
+      gratePivot.position.set(wallCoord + inwardSign * 0.22, cutH, cutoutCoord);
+      gratePivot.rotation.y = inwardSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+    } else {
+      gratePivot.position.set(cutoutCoord, cutH, wallCoord + inwardSign * 0.22);
+      gratePivot.rotation.y = inwardSign > 0 ? 0 : Math.PI;
+    }
+
+    const grateCollider = addBox(gratePivot, cutW - 0.04, cutH - 0.04, 0.08, 0, -cutH / 2, 0, MAT.darkBeam, true);
+    for (let s = -cutH + 0.16; s <= -0.14; s += 0.13) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(cutW - 0.18, 0.032, 0.11), MAT.chrome);
+      slat.position.set(0, s, 0.01);
+      slat.rotation.x = 0.38;
+      gratePivot.add(slat);
+    }
+    // Red latch handle on bottom of grate
+    addBox(gratePivot, 0.26, 0.06, 0.12, 0, -cutH + 0.12, 0.04, MAT.alarmRed, false, false);
+
+    const ventState = {
+      pivot: gratePivot,
+      collider: grateCollider,
+      isOpen: false
+    };
+
+    const toggleVent = () => {
+      ventState.isOpen = !ventState.isOpen;
+      if (typeof window.showStatusToast === "function") {
+        window.showStatusToast(
+          ventState.isOpen
+            ? `Vent grate adjusted OPEN (${ventLabel}) — Press [C] to crouch through!`
+            : `Vent grate adjusted CLOSED (${ventLabel}).`,
+          "#38bdf8"
+        );
+      }
+    };
+
+    gratePivot.traverse((c) => {
+      if (c.isMesh) c.userData.onInteract = toggleVent;
+    });
+
+    sector3VentGrates.push(ventState);
+    parent.add(gratePivot);
   }
 
   function addReinforcedGlassPane(parent, span, glassH, x, yCenter, z, isNS, solid = true) {
@@ -497,8 +588,122 @@
   }
 
   // =========================================================
-  // 3. ELEVATED CATWALK NETWORK & CAGED VERTICAL LADDERS
+  // 3. CROUCH VENTILATION DUCTS (1.58m WIDE x 1.32m HIGH)
   // =========================================================
+  function buildCrouchVentTunnel(parent, x1, z1, x2, z2, yFloor = 0.0) {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.05) return;
+    const cx = (x1 + x2) / 2;
+    const cz = (z1 + z2) / 2;
+    const isNS = Math.abs(dz) >= Math.abs(dx);
+    const ductW = 1.58;
+    const ductH = 1.32;
+
+    if (isNS) {
+      addBox(parent, ductW, 0.14, len, cx, yFloor - 0.07, cz, MAT.ventGalvanized, true, false);
+      addBox(parent, ductW + 0.28, 0.20, len, cx, yFloor + ductH + 0.10, cz, MAT.ventGalvanized, true, false);
+      addBox(parent, 0.16, ductH + 0.20, len, cx - ductW / 2 - 0.08, yFloor + (ductH + 0.20) / 2, cz, MAT.ventGalvanized, true);
+      addBox(parent, 0.16, ductH + 0.20, len, cx + ductW / 2 + 0.08, yFloor + (ductH + 0.20) / 2, cz, MAT.ventGalvanized, true);
+
+      for (let z = Math.min(z1, z2) + 1.6; z <= Math.max(z1, z2) - 1.0; z += 3.2) {
+        addBox(parent, ductW - 0.06, 0.04, 0.12, cx, yFloor + ductH - 0.02, z, MAT.darkBeam, false);
+        addBox(parent, 0.45, 0.02, 0.08, cx, yFloor + ductH - 0.01, z + 1.3, MAT.amberGlow, false, false);
+      }
+    } else {
+      addBox(parent, len, 0.14, ductW, cx, yFloor - 0.07, cz, MAT.ventGalvanized, true, false);
+      addBox(parent, len, 0.20, ductW + 0.28, cx, yFloor + ductH + 0.10, cz, MAT.ventGalvanized, true, false);
+      addBox(parent, len, ductH + 0.20, 0.16, cx, yFloor + (ductH + 0.20) / 2, cz - ductW / 2 - 0.08, MAT.ventGalvanized, true);
+      addBox(parent, len, ductH + 0.20, 0.16, cx, yFloor + (ductH + 0.20) / 2, cz + ductW / 2 + 0.08, MAT.ventGalvanized, true);
+
+      for (let x = Math.min(x1, x2) + 1.6; x <= Math.max(x1, x2) - 1.0; x += 3.2) {
+        addBox(parent, 0.12, 0.04, ductW - 0.06, x, yFloor + ductH - 0.02, cz, MAT.darkBeam, false);
+        addBox(parent, 0.08, 0.02, 0.45, x + 1.3, yFloor + ductH - 0.01, cz, MAT.amberGlow, false, false);
+      }
+    }
+  }
+
+  function buildCrouchVentElbow(parent, cx, cz, openDirs, yFloor = 0.0) {
+    const ductW = 1.58;
+    const ductH = 1.32;
+    const hw = ductW / 2;
+    addBox(parent, ductW, 0.14, ductW, cx, yFloor - 0.07, cz, MAT.ventGalvanized, true, false);
+    addBox(parent, ductW + 0.32, 0.20, ductW + 0.32, cx, yFloor + ductH + 0.10, cz, MAT.ventGalvanized, true, false);
+    addBox(parent, 0.45, 0.02, 0.45, cx, yFloor + ductH - 0.01, cz, MAT.amberGlow, false, false);
+
+    if (!openDirs.N) addBox(parent, ductW + 0.32, ductH + 0.20, 0.16, cx, yFloor + (ductH + 0.20) / 2, cz - hw - 0.08, MAT.ventGalvanized, true);
+    if (!openDirs.S) addBox(parent, ductW + 0.32, ductH + 0.20, 0.16, cx, yFloor + (ductH + 0.20) / 2, cz + hw + 0.08, MAT.ventGalvanized, true);
+    if (!openDirs.W) addBox(parent, 0.16, ductH + 0.20, ductW + 0.32, cx - hw - 0.08, yFloor + (ductH + 0.20) / 2, cz, MAT.ventGalvanized, true);
+    if (!openDirs.E) addBox(parent, 0.16, ductH + 0.20, ductW + 0.32, cx + hw + 0.08, yFloor + (ductH + 0.20) / 2, cz, MAT.ventGalvanized, true);
+  }
+
+  // =========================================================
+  // 4. HIGH-POLY T-JUNCTION PROPS, CATWALKS & LADDERS
+  // =========================================================
+  function buildTJunctionProps(parent, cx, cz, wallSide) {
+    const hw = HALL_W / 2;
+    let wx = cx;
+    let wz = cz;
+    let rotY = 0;
+
+    if (wallSide === "N") {
+      wz = cz - hw + 0.06;
+      rotY = 0;
+    } else if (wallSide === "S") {
+      wz = cz + hw - 0.06;
+      rotY = Math.PI;
+    } else if (wallSide === "W") {
+      wx = cx - hw + 0.06;
+      rotY = Math.PI / 2;
+    } else {
+      wx = cx + hw - 0.06;
+      rotY = -Math.PI / 2;
+    }
+
+    const propGroup = new THREE.Group();
+    propGroup.position.set(wx, 0, wz);
+    propGroup.rotation.y = rotY;
+
+    // Electrical Junction Box + LEDs + Conduit
+    addBox(propGroup, 0.72, 0.92, 0.24, -1.1, 1.45, 0.12, MAT.darkBeam, true);
+    addBox(propGroup, 0.64, 0.84, 0.04, -1.1, 1.45, 0.25, MAT.chrome, false);
+    addBox(propGroup, 0.12, 0.08, 0.04, -1.25, 1.72, 0.27, MAT.bioGlow, false, false);
+    addBox(propGroup, 0.12, 0.08, 0.04, -1.05, 1.72, 0.27, MAT.hazardYellow, false, false);
+    addCyl(propGroup, 0.035, 0.035, 2.8, 10, -1.1, 3.2, 0.10, MAT.chrome, false);
+
+    // Wall-mounted Fire Extinguisher
+    addBox(propGroup, 0.28, 0.72, 0.06, 1.1, 1.25, 0.03, MAT.chrome, false);
+    addCyl(propGroup, 0.095, 0.095, 0.54, 18, 1.1, 1.22, 0.14, MAT.stripeRed, false);
+    addCyl(propGroup, 0.04, 0.095, 0.08, 16, 1.1, 1.53, 0.14, MAT.stripeRed, false);
+    addBox(propGroup, 0.14, 0.06, 0.06, 1.1, 1.60, 0.14, MAT.darkBeam, false);
+
+    // Overhead Convex Corner Security Mirror
+    addCyl(propGroup, 0.025, 0.025, 0.36, 10, 0, 3.35, 0.18, MAT.darkBeam, false).rotation.x = Math.PI / 2;
+    const mirrorRim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 12, 24), MAT.hazardYellow);
+    mirrorRim.position.set(0, 3.35, 0.36);
+    mirrorRim.rotation.x = 0.35;
+    const mirrorDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.41, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.35),
+      MAT.chrome
+    );
+    mirrorDome.position.set(0, 3.35, 0.16);
+    mirrorDome.rotation.x = Math.PI / 2 + 0.35;
+    propGroup.add(mirrorRim, mirrorDome);
+
+    parent.add(propGroup);
+  }
+
+  function registerWalkableCatwalkDeck(minX, maxX, minZ, maxZ, deckY) {
+    catwalkDeckZones.push({
+      minX: Math.min(minX, maxX),
+      maxX: Math.max(minX, maxX),
+      minZ: Math.min(minZ, maxZ),
+      maxZ: Math.max(minZ, maxZ),
+      deckY: deckY
+    });
+  }
+
   function buildCatwalkBridge(parent, x1, z1, x2, z2, yDeck = CATWALK_Y, width = 2.4) {
     const dx = x2 - x1;
     const dz = z2 - z1;
@@ -510,22 +715,20 @@
     const hw = width / 2;
 
     if (isNS) {
-      // grate_catwalk.png walkway deck
+      registerWalkableCatwalkDeck(cx - hw + 0.12, cx + hw - 0.12, Math.min(z1, z2), Math.max(z1, z2), yDeck);
       addBox(parent, width, 0.14, len, cx, yDeck - 0.07, cz, MAT.grateCatwalk, true, true);
-      // Steel I-beam stringers + yellow toe-boards + safety railings
       [-hw + 0.06, hw - 0.06].forEach((ox) => {
         addBox(parent, 0.12, 0.22, len, cx + ox, yDeck - 0.16, cz, MAT.darkBeam, false);
         addBox(parent, 0.05, 0.14, len, cx + ox, yDeck + 0.07, cz, MAT.hazardYellow, false, false);
         addBox(parent, 0.05, 0.05, len, cx + ox, yDeck + 1.05, cz, MAT.chrome, true, false);
         addBox(parent, 0.04, 0.04, len, cx + ox, yDeck + 0.55, cz, MAT.chrome, false, false);
       });
-      const startZ = Math.min(z1, z2);
-      const endZ = Math.max(z1, z2);
-      for (let z = startZ; z <= endZ + 0.05; z += 2.2) {
+      for (let z = Math.min(z1, z2); z <= Math.max(z1, z2) + 0.05; z += 2.2) {
         addBox(parent, 0.05, 1.08, 0.05, cx - hw + 0.06, yDeck + 0.54, z, MAT.darkBeam, false);
         addBox(parent, 0.05, 1.08, 0.05, cx + hw - 0.06, yDeck + 0.54, z, MAT.darkBeam, false);
       }
     } else {
+      registerWalkableCatwalkDeck(Math.min(x1, x2), Math.max(x1, x2), cz - hw + 0.12, cz + hw - 0.12, yDeck);
       addBox(parent, len, 0.14, width, cx, yDeck - 0.07, cz, MAT.grateCatwalk, true, true);
       [-hw + 0.06, hw - 0.06].forEach((oz) => {
         addBox(parent, len, 0.22, 0.12, cx, yDeck - 0.16, cz + oz, MAT.darkBeam, false);
@@ -533,9 +736,7 @@
         addBox(parent, len, 0.05, 0.05, cx, yDeck + 1.05, cz + oz, MAT.chrome, true, false);
         addBox(parent, len, 0.04, 0.04, cx, yDeck + 0.55, cz + oz, MAT.chrome, false, false);
       });
-      const startX = Math.min(x1, x2);
-      const endX = Math.max(x1, x2);
-      for (let x = startX; x <= endX + 0.05; x += 2.2) {
+      for (let x = Math.min(x1, x2); x <= Math.max(x1, x2) + 0.05; x += 2.2) {
         addBox(parent, 0.05, 1.08, 0.05, x, yDeck + 0.54, cz - hw + 0.06, MAT.darkBeam, false);
         addBox(parent, 0.05, 1.08, 0.05, x, yDeck + 0.54, cz + hw - 0.06, MAT.darkBeam, false);
       }
@@ -548,7 +749,6 @@
     ladder.rotation.y = rotY;
     const h = yTop - yBottom;
 
-    // Side rails + rungs
     addBox(ladder, 0.06, h + 1.1, 0.08, -0.28, yBottom + (h + 1.1) / 2, 0, MAT.hazardYellow, false);
     addBox(ladder, 0.06, h + 1.1, 0.08, 0.28, yBottom + (h + 1.1) / 2, 0, MAT.hazardYellow, false);
 
@@ -557,7 +757,6 @@
       rung.rotation.z = Math.PI / 2;
     }
 
-    // Safety cage hoops above 2.0m
     for (let cy = Math.max(yBottom + 1.8, 2.0); cy <= yTop + 1.0; cy += 0.65) {
       const hoop = new THREE.Mesh(
         new THREE.TorusGeometry(0.42, 0.02, 8, 16, Math.PI * 1.25),
@@ -569,13 +768,12 @@
       ladder.add(hoop);
     }
 
-    // Interactive climb trigger ([E] ascends/descends cleanly onto catwalk)
-    const climbZone = addBox(ladder, 0.85, h + 0.5, 0.85, 0, yBottom + h / 2, -0.25, MAT.glass, false, false);
-    climbZone.visible = false;
+    const climbZone = addBox(ladder, 0.90, h + 0.6, 0.90, 0, yBottom + h / 2, -0.20, MAT.darkBeam, false, false);
+    climbZone.material = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false });
     climbZone.userData.onInteract = () => {
       const goingUp = (typeof Player_Y !== "undefined" ? Player_Y : 0) < (yBottom + yTop) * 0.5;
-      const destY = goingUp ? yTop + 0.08 : yBottom + 0.05;
-      const forwardOffset = goingUp ? 1.1 : -1.1;
+      const destY = goingUp ? yTop + 0.04 : yBottom + 0.05;
+      const forwardOffset = goingUp ? 1.05 : -1.05;
       const wx = x + Math.sin(rotY) * forwardOffset;
       const wz = z + Math.cos(rotY) * forwardOffset;
       if (typeof window.setPlayerPosition === "function") {
@@ -590,7 +788,7 @@
   }
 
   // =========================================================
-  // 4. MODULAR CORRIDORS, JUNCTIONS (+, T, U, L) & BLAST DOORS
+  // 5. MODULAR CORRIDORS, JUNCTIONS (+, T, U, L) & BLAST DOORS
   // =========================================================
   function buildHallSegment(parent, x1, z1, x2, z2, stripeMat = MAT.stripeRed, skipWalls = {}, hallH = HALL_H) {
     const dx = x2 - x1;
@@ -610,15 +808,12 @@
       if (!skipWalls.W) addIndustrialWall(parent, len, hallH, cx - hw - 0.22, cz, true, stripeMat, 1);
       if (!skipWalls.E) addIndustrialWall(parent, len, hallH, cx + hw + 0.22, cz, true, stripeMat, -1);
 
-      // Overhead coolant pipes & beveled I-beam ribs
       [-hw + 0.38, hw - 0.38].forEach((px) => {
         const pipe = addCyl(parent, 0.10, 0.10, len, 14, cx + px, hallH - 0.42, cz, MAT.chrome, false);
         pipe.rotation.x = Math.PI / 2;
       });
 
-      const startZ = Math.min(z1, z2);
-      const endZ = Math.max(z1, z2);
-      for (let z = startZ + 2.8; z <= endZ - 2.0; z += 5.6) {
+      for (let z = Math.min(z1, z2) + 2.8; z <= Math.max(z1, z2) - 2.0; z += 5.6) {
         addBox(parent, HALL_W, 0.28, 0.36, cx, hallH - 0.14, z, MAT.darkBeam, false);
         if (!skipWalls.W) addBox(parent, 0.22, hallH - 0.28, 0.36, cx - hw + 0.1, (hallH - 0.28) / 2, z, MAT.darkBeam, false);
         if (!skipWalls.E) addBox(parent, 0.22, hallH - 0.28, 0.36, cx + hw - 0.1, (hallH - 0.28) / 2, z, MAT.darkBeam, false);
@@ -637,9 +832,7 @@
         pipe.rotation.z = Math.PI / 2;
       });
 
-      const startX = Math.min(x1, x2);
-      const endX = Math.max(x1, x2);
-      for (let x = startX + 2.8; x <= endX - 2.0; x += 5.6) {
+      for (let x = Math.min(x1, x2) + 2.8; x <= Math.max(x1, x2) - 2.0; x += 5.6) {
         addBox(parent, 0.36, 0.28, HALL_W, x, hallH - 0.14, cz, MAT.darkBeam, false);
         if (!skipWalls.N) addBox(parent, 0.36, hallH - 0.28, 0.22, x, (hallH - 0.28) / 2, cz - hw + 0.1, MAT.darkBeam, false);
         if (!skipWalls.S) addBox(parent, 0.36, hallH - 0.28, 0.22, x, (hallH - 0.28) / 2, cz + hw - 0.1, MAT.darkBeam, false);
@@ -651,11 +844,9 @@
   function buildJunction(parent, cx, cz, openDirs, stripeMat = MAT.stripeRed, size = HALL_W, height = HALL_H) {
     const hw = size / 2;
     addTiledFloor(parent, size, size, cx, cz, MAT.floorTile, 0, 2.6);
-    // Domed ceiling housing with ceiling.png
     addBox(parent, size, 0.35, size, cx, height + 0.175, cz, MAT.ceiling, true, false);
     addBox(parent, size * 0.45, 0.08, size * 0.45, cx, height - 0.04, cz, MAT.emissiveTube, false, false);
 
-    // Corner structural I-beam pillars
     [
       [-hw - 0.22, -hw - 0.22],
       [hw + 0.22, -hw - 0.22],
@@ -677,15 +868,13 @@
     gate.position.set(x, 0, z);
     gate.rotation.y = rotY;
 
-    // Heavy wall.png bulkhead framing + animated locking pistons
     addBox(gate, 1.55, HALL_H, 0.85, -2.42, HALL_H / 2, 0, MAT.wallPrimary, true);
     addBox(gate, 1.55, HALL_H, 0.85, 2.42, HALL_H / 2, 0, MAT.wallPrimary, true);
     addBox(gate, HALL_W, 1.35, 0.88, 0, HALL_H - 0.675, 0, MAT.darkBeam, true);
     addBox(gate, 3.6, 0.04, 0.90, 0, 0.02, 0, MAT.hazardYellow, false, false);
 
-    // Overhead status beacons
-    const beacon1 = addCyl(gate, 0.14, 0.16, 0.22, 12, -1.6, 3.65, 0.45, MAT.alarmRed, false, false);
-    const beacon2 = addCyl(gate, 0.14, 0.16, 0.22, 12, 1.6, 3.65, -0.45, MAT.alarmRed, false, false);
+    const beacon1 = addCyl(gate, 0.14, 0.16, 0.22, 14, -1.6, 3.65, 0.45, MAT.alarmRed, false, false);
+    const beacon2 = addCyl(gate, 0.14, 0.16, 0.22, 14, 1.6, 3.65, -0.45, MAT.alarmRed, false, false);
 
     const buildLeaf = (sideSign) => {
       const leaf = new THREE.Group();
@@ -694,8 +883,7 @@
       addBox(leaf, 1.42, 1.30, 0.42, 0, 2.50, 0, MAT.darkBeam, false);
       addBox(leaf, 1.42, 1.18, 0.42, 0, 0.88, 0, MAT.darkBeam, false);
       addBox(leaf, 1.60, 0.08, 0.46, 0, 1.71, 0, MAT.hazardYellow, false, false);
-      // Hydraulic locking piston rods
-      const piston = addCyl(leaf, 0.055, 0.055, 0.85, 12, -sideSign * 0.45, 2.5, 0, MAT.chrome, false);
+      const piston = addCyl(leaf, 0.055, 0.055, 0.85, 14, -sideSign * 0.45, 2.5, 0, MAT.chrome, false);
       piston.rotation.z = Math.PI / 2;
       return { group: leaf };
     };
@@ -704,7 +892,6 @@
     const rightData = buildLeaf(1);
     gate.add(leftData.group, rightData.group);
 
-    // Dual Keycard Readers
     addBox(gate, 0.36, 1.32, 0.36, 2.35, 0.66, 0.72, MAT.darkBeam, true);
     const scr1 = addBox(gate, 0.24, 0.32, 0.05, 2.35, 1.14, 0.91, MAT.hazardYellow, false, false);
     addBox(gate, 0.36, 1.32, 0.36, -2.35, 0.66, -0.72, MAT.darkBeam, true);
@@ -764,24 +951,21 @@
   }
 
   // =========================================================
-  // 5. THREE-STORY CENTRAL ATRIUM & FREIGHT CAGE ELEVATOR
+  // 6. THREE-STORY CENTRAL ATRIUM & FREIGHT CAGE ELEVATOR
   // =========================================================
   function buildThreeStoryAtriumAndElevator(parent, cx, cz) {
     const atriumSize = 18.0;
-    const atriumH = 12.6; // Three-story vertical shaft
+    const atriumH = 12.6;
     const hw = atriumSize / 2;
 
-    // Lower deck floor + sub-floor maintenance trench with grate_catwalk.png
     addTiledFloor(parent, atriumSize, atriumSize, cx, cz, MAT.floorTile, 0, 3.0);
     addBox(parent, 5.4, 0.08, 5.4, cx - 5.2, 0.04, cz - 5.2, MAT.grateCatwalk, true, false);
     addBox(parent, 5.4, 0.08, 5.4, cx + 5.2, 0.04, cz + 5.2, MAT.grateCatwalk, true, false);
 
-    // Towering 3-story ceiling dome with ceiling.png + overhead gantry crane
     addBox(parent, atriumSize, 0.45, atriumSize, cx, atriumH + 0.225, cz, MAT.ceiling, true, false);
     addBox(parent, atriumSize - 1.0, 0.42, 0.65, cx, atriumH - 0.6, cz, MAT.hazardYellow, false);
     addBox(parent, 1.4, 0.55, 1.4, cx, atriumH - 0.9, cz, MAT.darkBeam, false);
 
-    // 4 Giant Corner Structural Pillars
     [
       [-hw + 0.6, -hw + 0.6],
       [hw - 0.6, -hw + 0.6],
@@ -793,7 +977,6 @@
       addBox(parent, 1.32, 0.35, 1.32, cx + px, CATWALK_Y * 2, cz + pz, MAT.hazardYellow, false);
     });
 
-    // Perimeter walls with 6.4m corridor openings on N, S, E, W
     const sideSeg = (atriumSize - HALL_W) / 2;
     const sideOff = HALL_W / 2 + sideSeg / 2;
     [-sideOff, sideOff].forEach((off) => {
@@ -802,23 +985,23 @@
       addIndustrialWall(parent, sideSeg, atriumH, cx - hw - 0.22, cz + off, true, MAT.stripeRed, 1);
       addIndustrialWall(parent, sideSeg, atriumH, cx + hw + 0.22, cz + off, true, MAT.stripeRed, -1);
     });
-    // Header walls above the 4.8m corridor openings up to 12.6m
+
     const headerH = atriumH - HALL_H;
     addBox(parent, HALL_W, headerH, 0.44, cx, HALL_H + headerH / 2, cz - hw - 0.22, MAT.wallPrimary, true);
     addBox(parent, HALL_W, headerH, 0.44, cx, HALL_H + headerH / 2, cz + hw + 0.22, MAT.wallPrimary, true);
     addBox(parent, 0.44, headerH, HALL_W, cx - hw - 0.22, HALL_H + headerH / 2, cz, MAT.wallPrimary, true);
     addBox(parent, 0.44, headerH, HALL_W, cx + hw + 0.22, HALL_H + headerH / 2, cz, MAT.wallPrimary, true);
 
-    // 2nd-Story Perimeter Catwalk Ring (Y = 3.2m) + Caged Ladders
     buildCatwalkBridge(parent, cx - 6.5, cz - 6.5, cx + 6.5, cz - 6.5, CATWALK_Y, 2.2);
     buildCatwalkBridge(parent, cx - 6.5, cz + 6.5, cx + 6.5, cz + 6.5, CATWALK_Y, 2.2);
     buildCatwalkBridge(parent, cx - 6.5, cz - 5.4, cx - 6.5, cz + 5.4, CATWALK_Y, 2.2);
     buildCatwalkBridge(parent, cx + 6.5, cz - 5.4, cx + 6.5, cz + 5.4, CATWALK_Y, 2.2);
+    buildCatwalkBridge(parent, cx + 6.5, cz, cx + 9.2, cz, CATWALK_Y, 2.2);
 
     buildCagedLadder(parent, cx - 6.5, cz + 5.2, Math.PI, 0, CATWALK_Y);
     buildCagedLadder(parent, cx + 6.5, cz - 5.2, 0, 0, CATWALK_Y);
 
-    // Central Freight & Personnel Cage Elevator (grate_catwalk.png floor, steel cage, counterweights & cables)
+    // Central Freight & Personnel Cage Elevator (catwalk_grate.png floor, steel cage, counterweights & cables)
     const cageGroup = new THREE.Group();
     cageGroup.position.set(cx + 4.2, 0.05, cz + 4.2);
 
@@ -832,18 +1015,15 @@
     ].forEach(([px, pz]) => {
       addBox(cageGroup, 0.12, 2.85, 0.12, px, 1.425, pz, MAT.hazardYellow, false);
     });
-    // Wire mesh cage walls on 3 sides
     addBox(cageGroup, 3.0, 2.6, 0.05, 0, 1.4, -1.52, MAT.grateCatwalk, true, false);
     addBox(cageGroup, 0.05, 2.6, 3.0, 1.52, 1.4, 0, MAT.grateCatwalk, true, false);
     addBox(cageGroup, 3.0, 2.6, 0.05, 0, 1.4, 1.52, MAT.grateCatwalk, true, false);
 
-    // Elevator call/ride control box inside cage
     addBox(cageGroup, 0.25, 0.95, 0.25, -1.25, 1.1, -1.25, MAT.darkBeam, true);
-    const callBtn = addBox(cageGroup, 0.14, 0.18, 0.06, -1.25, 1.35, -1.11, MAT.bioGlow, false, false);
+    const callBtn = addBox(cageGroup, 0.18, 0.22, 0.10, -1.25, 1.35, -1.10, MAT.bioGlow, false, false);
 
-    // Hoist cables & counterweights running up to 12.6m ceiling
     [-0.4, 0.4].forEach((ox) => {
-      addCyl(parent, 0.025, 0.025, atriumH, 8, cx + 4.2 + ox, atriumH / 2, cz + 4.2, MAT.chrome, false);
+      addCyl(parent, 0.025, 0.025, atriumH, 10, cx + 4.2 + ox, atriumH / 2, cz + 4.2, MAT.chrome, false);
     });
     const counterweight = addBox(parent, 0.9, 1.8, 0.28, cx + 6.1, 4.5, cz + 4.2, MAT.darkBeam, false);
 
@@ -870,25 +1050,29 @@
   }
 
   // =========================================================
-  // 6. SCP-096 ISOLATED WINDOWLESS L-JUNCTION CHAMBER
+  // 7. SCP-096 ISOLATED WINDOWLESS L-JUNCTION CHAMBER
   // =========================================================
   function buildSCP096ContainmentWing(parent, cx, cz) {
-    // Windowless airtight steel cube (14m x 14m) — ZERO glass or reflective surfaces
+    // Pitch-black airtight steel cube (14m x 14m, X: -42..-28, Z: -31..-17), ZERO glass/mirrors
     const w = 14.0;
     const d = 14.0;
     addTiledFloor(parent, w, d, cx, cz, MAT.floorTile, 0, 2.0);
     addBox(parent, w, 0.4, d, cx, HALL_H + 0.2, cz, MAT.airtightSteel, true, false);
 
-    // Stripped, matte airtight steel walls on all 4 sides
     addBox(parent, w, HALL_H, 0.55, cx, HALL_H / 2, cz - d / 2, MAT.airtightSteel, true);
     addBox(parent, w, HALL_H, 0.55, cx, HALL_H / 2, cz + d / 2, MAT.airtightSteel, true);
-    addBox(parent, 0.55, HALL_H, d, cx + w / 2, HALL_H / 2, cz, MAT.airtightSteel, true);
+    addBox(parent, 0.55, HALL_H, d, cx - w / 2, HALL_H / 2, cz, MAT.airtightSteel, true);
 
-    // West entry wall with double-layered steel blast doors (at cx - w/2 = -42.0)
-    addBox(parent, 0.55, HALL_H, 4.0, cx - w / 2, HALL_H / 2, cz - 5.0, MAT.airtightSteel, true);
-    addBox(parent, 0.55, HALL_H, 4.0, cx - w / 2, HALL_H / 2, cz + 5.0, MAT.airtightSteel, true);
+    const flankLen = (d - HALL_W) / 2;
+    const flankOff = HALL_W / 2 + flankLen / 2;
+    addBox(parent, 0.55, HALL_H, flankLen, cx + w / 2, HALL_H / 2, cz - flankOff, MAT.airtightSteel, true);
+    addBox(parent, 0.55, HALL_H, flankLen, cx + w / 2, HALL_H / 2, cz + flankOff, MAT.airtightSteel, true);
 
-    // Floor-mounted pressure sensor plates
+    // Stripped wall paneling ribs & floor-mounted pressure sensor plates
+    [-4.0, 0, 4.0].forEach((rz) => {
+      addBox(parent, 0.18, HALL_H - 0.4, 0.35, cx - w / 2 + 0.36, HALL_H / 2, cz + rz, MAT.darkBeam, false);
+    });
+
     [-2.5, 2.5].forEach((ox) => {
       [-2.5, 2.5].forEach((oz) => {
         addBox(parent, 1.8, 0.03, 1.8, cx + ox, 0.015, cz + oz, MAT.darkBeam, false, false);
@@ -896,15 +1080,14 @@
       });
     });
 
-    // Dim red emergency strobe light inside cell
-    const dimLight = new THREE.PointLight(0x991b1b, 0.55, 16);
+    const dimLight = new THREE.PointLight(0x7f1d1d, 0.42, 15);
     dimLight.position.set(cx, HALL_H - 0.5, cz);
     parent.add(dimLight);
 
-    // Double-layered blast doors (Outer at X = -46.5, Inner at X = -42.0)
+    // Double-layered steel blast doors (Outer at X = -23.5, Inner at X = -28.0)
     scp096OuterDoor = buildHydraulicBlastDoor(
       parent,
-      cx - w / 2 - 4.5,
+      cx + w / 2 + 4.5,
       cz,
       Math.PI / 2,
       "SCP-096 AIRLOCK (OUTER)",
@@ -914,7 +1097,7 @@
 
     scp096InnerDoor = buildHydraulicBlastDoor(
       parent,
-      cx - w / 2,
+      cx + w / 2,
       cz,
       Math.PI / 2,
       "SCP-096 CELL (NO GLASS)",
@@ -928,73 +1111,75 @@
     scp096InnerDoor.toggleMode = true;
 
     if (typeof window.spawnNPC === "function") {
-      window.spawnNPC("scp096", cx + 2.5, 0, cz, { name: "SCP-096" });
+      window.spawnNPC("scp096", cx - 2.5, 0, cz, { name: "SCP-096" });
     }
   }
 
   // =========================================================
-  // 7. SCP-049 U-JUNCTION VICTORIAN CONTAINMENT & UPPER DECK
+  // 8. SCP-049 U-JUNCTION VICTORIAN CONTAINMENT & UPPER DECK
   // =========================================================
   function buildSCP049Chamber(parent, cx, cz) {
-    const w = 16.0;
-    const d = 14.0;
+    const w = 15.6;
+    const d = 7.6;
     const totalH = 7.4;
 
     addTiledFloor(parent, w, d, cx, cz, MAT.floorTile, 0, 2.2);
     addBox(parent, w, 0.4, d, cx, totalH + 0.2, cz, MAT.ceiling, true, false);
 
-    // Exterior walls
     addIndustrialWall(parent, w, totalH, cx, cz - d / 2, false, MAT.stripeRed, 1);
     addIndustrialWall(parent, w, totalH, cx, cz + d / 2, false, MAT.stripeRed, -1);
-    addIndustrialWall(parent, d, totalH, cx - w / 2, cz, true, MAT.stripeRed, 1);
     addIndustrialWall(parent, d, totalH, cx + w / 2, cz, true, MAT.stripeRed, -1);
 
-    // Lower Victorian-furnished containment cell (East side: cx + 2.0, width 11.0)
+    const westFlank = (d - HALL_W) / 2;
+    const westOff = HALL_W / 2 + westFlank / 2;
+    addIndustrialWall(parent, westFlank, totalH, cx - w / 2, cz - westOff, true, MAT.stripeRed, 1);
+    addIndustrialWall(parent, westFlank, totalH, cx - w / 2, cz + westOff, true, MAT.stripeRed, 1);
+    addBox(parent, 0.44, totalH - HALL_H, HALL_W, cx - w / 2, HALL_H + (totalH - HALL_H) / 2, cz, MAT.wallPrimary, true);
+
+    // Lower Victorian-furnished containment cell (East side: cx + 2.2, width 10.8)
     const cellX = cx + 2.2;
-    const cellW = 11.2;
+    const cellW = 10.8;
     addTiledFloor(parent, cellW, d - 0.6, cellX, cz, MAT.victorianWood, 0.02, 1.8);
 
-    // Victorian Examination Table, Antique Bookcases & Velvet Chair
-    addBox(parent, 2.4, 0.88, 1.1, cellX + 1.2, 0.44, cz, MAT.victorianWood, true);
-    addBox(parent, 2.2, 0.08, 0.95, cellX + 1.2, 0.90, cz, MAT.victorianVelvet, false);
-    // Surgical tools tray
-    addBox(parent, 0.65, 0.04, 0.45, cellX + 1.2, 0.96, cz - 0.25, MAT.chrome, false);
+    // High-Poly Victorian Examination Table, Surgical Tools, Antique Chair & Leather-Bound Bookshelves
+    addBox(parent, 2.4, 0.88, 1.1, cellX + 1.0, 0.44, cz, MAT.victorianWood, true);
+    addBox(parent, 2.2, 0.08, 0.95, cellX + 1.0, 0.90, cz, MAT.victorianVelvet, false);
+    addBox(parent, 0.65, 0.04, 0.45, cellX + 1.0, 0.96, cz - 0.25, MAT.chrome, false);
+    // Surgical scalpel & forceps props on tray
+    addBox(parent, 0.22, 0.02, 0.03, cellX + 0.95, 0.99, cz - 0.28, MAT.chrome, false);
+    addBox(parent, 0.18, 0.02, 0.03, cellX + 1.05, 0.99, cz - 0.20, MAT.chrome, false);
 
-    // Leather-bound bookshelves along East wall
-    [-3.2, 3.2].forEach((bz) => {
-      addBox(parent, 0.75, 2.6, 2.4, cx + w / 2 - 0.65, 1.3, cz + bz, MAT.victorianWood, true);
+    [-2.0, 2.0].forEach((bz) => {
+      addBox(parent, 0.75, 2.6, 1.8, cx + w / 2 - 0.65, 1.3, cz + bz, MAT.victorianWood, true);
       for (let sy = 0.5; sy <= 2.1; sy += 0.52) {
-        addBox(parent, 0.55, 0.28, 2.1, cx + w / 2 - 0.60, sy, cz + bz, MAT.victorianVelvet, false);
+        addBox(parent, 0.55, 0.28, 1.5, cx + w / 2 - 0.60, sy, cz + bz, MAT.victorianVelvet, false);
       }
     });
 
-    // Upper Observation Deck (West side: cx - 5.5, Y = CATWALK_Y) looking through glass.png
-    const obsX = cx - 5.5;
+    // Upper Observation Deck (West side: cx - 5.3, Y = CATWALK_Y)
+    const obsX = cx - 5.3;
     const obsW = 4.6;
-    addBox(parent, obsW, 0.22, d - 0.6, obsX, CATWALK_Y - 0.11, cz, MAT.grateCatwalk, true);
-    addCagedLadder(parent, obsX - 1.2, cz + 4.8, Math.PI, 0, CATWALK_Y);
+    registerWalkableCatwalkDeck(obsX - obsW / 2 + 0.1, obsX + obsW / 2 - 0.1, cz - d / 2 + 0.2, cz + d / 2 - 0.2, CATWALK_Y);
+    addBox(parent, obsW, 0.22, d - 0.5, obsX, CATWALK_Y - 0.11, cz, MAT.grateCatwalk, true);
+    buildCagedLadder(parent, obsX - 1.1, cz + 2.4, Math.PI, 0, CATWALK_Y);
 
-    // Dividing wall between Observation Deck & Lower Cell with thick glass.png viewing pane
-    const divX = cx - 3.2;
+    const divX = cx - 3.0;
     addBox(parent, 0.45, CATWALK_Y + 1.05, d - 0.4, divX, (CATWALK_Y + 1.05) / 2, cz, MAT.wallPrimary, true);
-    addReinforcedGlassPane(parent, d - 1.2, 1.95, divX, CATWALK_Y + 2.02, cz, true, true);
+    addReinforcedGlassPane(parent, d - 0.8, 1.95, divX, CATWALK_Y + 2.02, cz, true, true);
     addBox(parent, 0.45, totalH - (CATWALK_Y + 3.0), d - 0.4, divX, CATWALK_Y + 3.0 + (totalH - (CATWALK_Y + 3.0)) / 2, cz, MAT.wallPrimary, true);
 
-    // Observation Console, Monitors & Microphone Array on Upper Deck
-    addBox(parent, 0.95, 0.88, 6.4, divX - 0.75, CATWALK_Y + 0.44, cz, MAT.darkBeam, true);
-    addBox(parent, 1.05, 0.06, 6.5, divX - 0.75, CATWALK_Y + 0.91, cz, MAT.chrome, false);
-    [-1.8, 0, 1.8].forEach((mz) => {
+    addBox(parent, 0.95, 0.88, 4.8, divX - 0.75, CATWALK_Y + 0.44, cz, MAT.darkBeam, true);
+    addBox(parent, 1.05, 0.06, 4.9, divX - 0.75, CATWALK_Y + 0.91, cz, MAT.chrome, false);
+    [-1.4, 0, 1.4].forEach((mz) => {
       addBox(parent, 0.06, 0.48, 0.76, divX - 0.55, CATWALK_Y + 1.24, cz + mz, MAT.darkBeam, false);
       addBox(parent, 0.02, 0.40, 0.68, divX - 0.59, CATWALK_Y + 1.24, cz + mz, MAT.screenGlow, false, false);
     });
-    // Intercom Microphone
-    addCyl(parent, 0.02, 0.02, 0.35, 8, divX - 0.85, CATWALK_Y + 1.1, cz - 0.8, MAT.chrome, false);
+    addCyl(parent, 0.02, 0.02, 0.35, 10, divX - 0.85, CATWALK_Y + 1.1, cz - 0.8, MAT.chrome, false);
 
-    // Cell Entry Door on South-West lower deck
     const cellDoor = buildHydraulicBlastDoor(
       parent,
       cx - w / 2,
-      cz - 3.5,
+      cz,
       Math.PI / 2,
       "SCP-049 CHAMBER",
       ["level4card", "level5card", "level6card", "OmniCard"]
@@ -1002,39 +1187,39 @@
     cellDoor.toggleMode = true;
 
     if (typeof window.spawnNPC === "function") {
-      window.spawnNPC("scp049", cellX + 0.5, 0, cz + 1.5, { name: "SCP-049" });
+      window.spawnNPC("scp049", cellX + 0.5, 0, cz + 1.2, { name: "SCP-049" });
     }
   }
 
   // =========================================================
-  // 8. BIOHAZARD WING (DOUBLE AIRLOCK, SCP-008 VAULT & SCP-500-1 LAB)
+  // 9. BIOHAZARD WING (DOUBLE AIRLOCK, SCP-008 VAULT & SCP-500-1 LAB)
   // =========================================================
   function buildBiohazardWing(parent, cx, cz) {
-    // 1. DOUBLE CYLINDRICAL DECONTAMINATION AIRLOCK (cz - 14.0 to cz - 4.0)
-    [-11.0, -6.5].forEach((zOff, idx) => {
+    // 1. DOUBLE CYLINDRICAL DECONTAMINATION AIRLOCK (Z = 23.2 to 33.8)
+    buildHallSegment(parent, cx, cz - 13.6, cx, cz - 3.0, MAT.stripeBio);
+
+    [-11.0, -6.5].forEach((zOff) => {
       const az = cz + zOff;
-      // Cylindrical glass & steel decontamination chamber
       const cylWall = new THREE.Mesh(
-        new THREE.CylinderGeometry(2.6, 2.6, HALL_H, 24, 1, true),
+        new THREE.CylinderGeometry(2.75, 2.75, HALL_H, 28, 1, true),
         MAT.glass
       );
       cylWall.position.set(cx, HALL_H / 2, az);
       parent.add(cylWall);
 
-      addBox(parent, 5.2, 0.14, 5.2, cx, 0.07, az, MAT.grateCatwalk, true, false);
-      addBox(parent, 5.4, 0.35, 5.4, cx, HALL_H + 0.175, az, MAT.ceiling, true, false);
+      addBox(parent, 5.4, 0.08, 3.8, cx, 0.04, az, MAT.grateCatwalk, true, false);
 
-      // Overhead decontamination mist nozzle array
+      // Overhead decontamination mist nozzles
       [-0.8, 0.8].forEach((nx) => {
         [-0.8, 0.8].forEach((nz) => {
-          addCyl(parent, 0.08, 0.14, 0.18, 10, cx + nx, HALL_H - 0.1, az + nz, MAT.chrome, false);
+          addCyl(parent, 0.08, 0.14, 0.18, 12, cx + nx, HALL_H - 0.1, az + nz, MAT.chrome, false);
         });
       });
 
-      // Wall-mounted Hazmat Suit Lockers flanking airlock
-      [-3.1, 3.1].forEach((lx) => {
-        addBox(parent, 0.9, 2.3, 1.4, cx + lx, 1.15, az, MAT.stripeAmber, true);
-        addBox(parent, 0.06, 1.9, 1.1, cx + lx - Math.sign(lx) * 0.46, 1.15, az, MAT.glass, false);
+      // Wall-mounted Hazmat Suit Lockers
+      [-2.5, 2.5].forEach((lx) => {
+        addBox(parent, 0.65, 2.3, 1.3, cx + lx, 1.15, az, MAT.stripeAmber, true);
+        addBox(parent, 0.05, 1.9, 1.0, cx + lx - Math.sign(lx) * 0.34, 1.15, az, MAT.glass, false);
       });
     });
 
@@ -1051,14 +1236,14 @@
     bioAirlockDoor2 = buildHydraulicBlastDoor(
       parent,
       cx,
-      cz - 4.0,
+      cz - 3.0,
       0,
       "SCP-008 VAULT AIRLOCK 02",
       ["level4card", "level5card", "level6card", "OmniCard"]
     );
     bioAirlockDoor2.toggleMode = true;
 
-    // 2. SCP-008 NEGATIVE-PRESSURE VIAL VAULT (cx, cz + 4.0, width 16, depth 14)
+    // 2. SCP-008 NEGATIVE-PRESSURE VIAL VAULT (cx = 0, vaultZ = 40.8, width 16, depth 14)
     const vaultZ = cz + 4.0;
     const vw = 16.0;
     const vd = 14.0;
@@ -1066,17 +1251,20 @@
     addBox(parent, vw, 0.4, vd, cx, HALL_H + 0.2, vaultZ, MAT.ceiling, true, false);
 
     addIndustrialWall(parent, vw, HALL_H, cx, vaultZ + vd / 2, false, MAT.stripeBio, -1);
-    addIndustrialWall(parent, vd, HALL_H, cx - vw / 2, vaultZ, true, MAT.stripeBio, 1);
-    // North entry wall with airlock opening
-    addIndustrialWall(parent, (vw - HALL_W) / 2, HALL_H, cx - HALL_W / 2 - (vw - HALL_W) / 4, vaultZ - vd / 2, false, MAT.stripeBio, 1);
-    addIndustrialWall(parent, (vw - HALL_W) / 2, HALL_H, cx + HALL_W / 2 + (vw - HALL_W) / 4, vaultZ - vd / 2, false, MAT.stripeBio, 1);
+    // West wall of SCP-008 Vault houses an adjustable Crouch Vent Grate at Z = 40.8!
+    addWallWithCrouchVent(parent, vd, HALL_H, cx - vw / 2, vaultZ, vaultZ, true, MAT.stripeBio, 1, "SCP-008 Vault Duct");
 
-    // Rows of Cryogenic Containment Pedestals with frost-covered glass.png cylinders
+    const nFlank = (vw - HALL_W) / 2;
+    const nOff = HALL_W / 2 + nFlank / 2;
+    addIndustrialWall(parent, nFlank, HALL_H, cx - nOff, vaultZ - vd / 2, false, MAT.stripeBio, 1);
+    addIndustrialWall(parent, nFlank, HALL_H, cx + nOff, vaultZ - vd / 2, false, MAT.stripeBio, 1);
+
+    // Rows of Cryogenic Containment Pedestals with frost-covered cylindrical glass.png vaults
     [-4.2, 0.0, 4.2].forEach((px, pIdx) => {
       addBox(parent, 1.5, 1.05, 1.5, cx + px, 0.525, vaultZ + 1.5, MAT.darkBeam, true);
       addBox(parent, 1.62, 0.08, 1.62, cx + px, 1.08, vaultZ + 1.5, MAT.chrome, false);
       const cryoTube = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.55, 0.55, 1.55, 20),
+        new THREE.CylinderGeometry(0.55, 0.55, 1.55, 24),
         MAT.glass
       );
       cryoTube.position.set(cx + px, 1.88, vaultZ + 1.5);
@@ -1088,7 +1276,7 @@
       }
     });
 
-    // 3. SCP-500-1 SYNTHESIS LAB (East of 008 Vault: cx + 14.0, vaultZ, width 12, depth 14)
+    // 3. SCP-500-1 SYNTHESIS LAB (East of 008 Vault: labX = 14.0, vaultZ = 40.8, width 12, depth 14)
     const labX = cx + 14.0;
     const lw = 12.0;
     addTiledFloor(parent, lw, vd, labX, vaultZ, MAT.labFloor, 0, 2.0);
@@ -1097,31 +1285,40 @@
     addIndustrialWall(parent, lw, HALL_H, labX, vaultZ + vd / 2, false, MAT.stripeBio, -1);
     addIndustrialWall(parent, vd, HALL_H, labX + lw / 2, vaultZ, true, MAT.stripeBio, -1);
 
-    // Sterilized glass.png pass-through window & cleanroom door dividing 008 Vault & 500-1 Lab (at cx + 8.0)
+    // Sterilized glass.png pass-through window & Level 4 Cleanroom Blast Door dividing 008 Vault & 500-1 Lab
     const splitX = cx + vw / 2;
-    addBox(parent, 0.4, 1.1, 8.0, splitX, 0.55, vaultZ - 2.5, MAT.wallLower, true);
-    addReinforcedGlassPane(parent, 8.0, 2.1, splitX, 2.15, vaultZ - 2.5, true, true);
-    addBox(parent, 0.4, 1.6, 8.0, splitX, 4.0, vaultZ - 2.5, MAT.wallPrimary, true);
-    addBox(parent, 0.4, 1.6, 6.0, splitX, 4.0, vaultZ + 4.0, MAT.wallPrimary, true);
+    const winSpan = vd - HALL_W;
+    const winZ = vaultZ - HALL_W / 2;
+    addBox(parent, 0.44, 1.1, winSpan, splitX, 0.55, winZ, MAT.wallLower, true);
+    addReinforcedGlassPane(parent, winSpan, 2.1, splitX, 2.15, winZ, true, true);
+    addBox(parent, 0.44, 1.6, winSpan, splitX, 4.0, winZ, MAT.wallPrimary, true);
 
+    // Requires Level 4 Keycard (or higher) to open SCP-500-1 Synthesis Lab!
     const labDoor = buildHydraulicBlastDoor(
       parent,
       splitX,
-      vaultZ + 4.0,
+      vaultZ + winSpan / 2,
       Math.PI / 2,
       "SCP-500-1 SYNTHESIS LAB",
-      ["level4card", "level5card", "level6card", "OmniCard"]
+      ["level4card", "level5card", "level6card", "OmniCard"],
+      (opened) => {
+        if (typeof window.showStatusToast === "function") {
+          window.showStatusToast(
+            opened ? "LEVEL 4 VERIFIED — SCP-500-1 Lab door opened." : "SCP-500-1 Lab door sealed.",
+            "#22c55e"
+          );
+        }
+      }
     );
     labDoor.toggleMode = true;
 
     // High-Poly Centrifuges, Microscopes, Bio-Printers & Reinforced Medical Safe
     addBox(parent, 4.4, 0.92, 1.4, labX, 0.46, vaultZ - 3.8, MAT.darkBeam, true);
     addBox(parent, 4.5, 0.06, 1.5, labX, 0.95, vaultZ - 3.8, MAT.chrome, false);
-    // Centrifuge & Bio-printer housings
-    addCyl(parent, 0.35, 0.42, 0.45, 16, labX - 1.2, 1.20, vaultZ - 3.8, MAT.chrome, false);
-    addBox(parent, 0.75, 0.65, 0.65, labX + 1.1, 1.30, vaultZ - 3.8, MAT.screenGlow, false, false);
+    addCyl(parent, 0.35, 0.42, 0.45, 20, labX - 1.2, 1.20, vaultZ - 3.8, MAT.chrome, false);
+    addCyl(parent, 0.08, 0.14, 0.42, 16, labX, 1.18, vaultZ - 3.8, MAT.chrome, false);
+    addBox(parent, 0.75, 0.65, 0.65, labX + 1.2, 1.30, vaultZ - 3.8, MAT.screenGlow, false, false);
 
-    // Reinforced Medical Safe holding SCP-500-1 & Medkits
     const safeX = labX + 3.8;
     const safeZ = vaultZ + 3.5;
     addBox(parent, 1.5, 2.1, 1.2, safeX, 1.05, safeZ, MAT.darkBeam, true);
@@ -1137,23 +1334,24 @@
   }
 
   // =========================================================
-  // 9. MAIN SECTOR 3 INITIALIZER
+  // 10. MAIN SECTOR 3 INITIALIZER
   // =========================================================
   window.init_Sector3 = function (mapContainer, sceneRef) {
     if (!mapContainer) return;
 
     sector3Doors = [];
-    sector3Vents = [];
+    sector3VentGrates = [];
     atriumElevator = null;
     scp096OuterDoor = null;
     scp096InnerDoor = null;
     bioAirlockDoor1 = null;
     bioAirlockDoor2 = null;
     scp999Trails = [];
+    catwalkDeckZones = [];
 
     if (sceneRef) {
-      sceneRef.fog = new THREE.FogExp2(0x070b12, 0.016);
-      const dirLight = new THREE.DirectionalLight(0xe2e8f0, 1.05);
+      sceneRef.fog = new THREE.FogExp2(0x070b12, 0.014);
+      const dirLight = new THREE.DirectionalLight(0xe2e8f0, 1.08);
       dirLight.position.set(25, 48, 22);
       dirLight.castShadow = true;
       dirLight.shadow.mapSize.set(2048, 2048);
@@ -1179,6 +1377,7 @@
     // ---------------------------------------------------------
     buildHallSegment(mapContainer, -9.0, 0, -18.0 + hw, 0, MAT.stripeAmber);
     buildJunction(mapContainer, -18.0, 0, { N: true, S: false, E: true, W: true }, MAT.stripeAmber);
+    buildTJunctionProps(mapContainer, -18.0, 0, "S");
     buildHallSegment(mapContainer, -18.0 - hw, 0, -31.6, 0, MAT.stripeAmber);
 
     buildHydraulicBlastDoor(
@@ -1205,8 +1404,7 @@
     // ---------------------------------------------------------
     buildHallSegment(mapContainer, -18.0, -hw, -18.0, -24.0 + hw, MAT.stripeRed);
     buildJunction(mapContainer, -18.0, -24.0, { N: false, S: true, E: false, W: true }, MAT.stripeRed);
-    // Long windowless corridor to SCP-096 double blast doors
-    buildHallSegment(mapContainer, -18.0 - hw, -24.0, -35.0, -24.0, MAT.stripeRed);
+    buildHallSegment(mapContainer, -18.0 - hw, -24.0, -28.0, -24.0, MAT.stripeRed);
     buildSCP096ContainmentWing(mapContainer, -35.0, -24.0);
 
     // ---------------------------------------------------------
@@ -1214,8 +1412,8 @@
     // ---------------------------------------------------------
     buildHallSegment(mapContainer, 0, -9.0, 0, -22.0 + hw, MAT.stripeRed);
     buildJunction(mapContainer, 0, -22.0, { N: true, S: true, E: true, W: false }, MAT.stripeRed);
+    buildTJunctionProps(mapContainer, 0, -22.0, "W");
 
-    // U-Loop Corridor wrapping around SCP-049 Containment Block
     buildHallSegment(mapContainer, 0, -22.0 - hw, 0, -36.0 + hw, MAT.stripeRed);
     buildJunction(mapContainer, 0, -36.0, { N: false, S: true, E: true, W: false }, MAT.stripeRed);
     buildHallSegment(mapContainer, hw, -36.0, 22.0 - hw, -36.0, MAT.stripeRed);
@@ -1224,36 +1422,75 @@
     buildJunction(mapContainer, 22.0, -22.0, { N: true, S: false, E: false, W: true }, MAT.stripeRed);
     buildHallSegment(mapContainer, hw, -22.0, 22.0 - hw, -22.0, MAT.stripeRed);
 
-    // SCP-049 Victorian Chamber inside the U-loop checkpoint (X = 11, Z = -29)
     buildSCP049Chamber(mapContainer, 11.0, -29.0);
 
     // ---------------------------------------------------------
     // 5. SOUTH WING -> (+) BIOHAZARD HUB, 008 VAULT & 500-1 LAB
     // ---------------------------------------------------------
     buildHallSegment(mapContainer, 0, 9.0, 0, 20.0 - hw, MAT.stripeBio);
+    // Biohazard (+) Hub at (0, 20.0): N = Atrium, S = Airlock, W = Adjustable Crouch Vent Bypass
     buildJunction(mapContainer, 0, 20.0, { N: true, S: true, E: false, W: false }, MAT.stripeBio);
-    // Glowing yellow-and-black biohazard floor warning strips
-    addBox(mapContainer, 5.8, 0.02, 0.45, 0, 0.015, 22.6, MAT.hazardYellow, false, false);
-    addBox(mapContainer, 5.8, 0.02, 0.45, 0, 0.015, 23.4, MAT.darkBeam, false, false);
+    addBox(mapContainer, 5.8, 0.02, 0.45, 0, 0.015, 22.2, MAT.hazardYellow, false, false);
+    addBox(mapContainer, 5.8, 0.02, 0.45, 0, 0.015, 22.8, MAT.darkBeam, false, false);
 
+    // Replace West solid wall of (+) Hub (0, 20.0) with adjustable Crouch Vent Grate!
     buildBiohazardWing(mapContainer, 0, 36.8);
 
     // ---------------------------------------------------------
-    // 6. EAST WING -> SECTOR 4 HEAVY CONTAINMENT BULKHEAD (X = +36, Z = 0)
+    // 6. CROUCH VENTILATION SYSTEM (BYPASSES AIRLOCK INTO SCP-008 VAULT)
+    // ---------------------------------------------------------
+    // Entry grate on West side of Biohazard Hub (X = -3.42, Z = 20.0) -> West to X = -12.0 -> South to Z = 40.8 -> East into SCP-008 Vault (X = -8.0)
+    buildCrouchVentTunnel(mapContainer, -3.42, 20.0, -12.0 + 0.79, 20.0, 0.0);
+    buildCrouchVentElbow(mapContainer, -12.0, 20.0, { N: false, S: true, E: true, W: false }, 0.0);
+    buildCrouchVentTunnel(mapContainer, -12.0, 20.0 + 0.79, -12.0, 40.8 - 0.79, 0.0);
+    buildCrouchVentElbow(mapContainer, -12.0, 40.8, { N: true, S: false, E: true, W: false }, 0.0);
+    buildCrouchVentTunnel(mapContainer, -12.0 + 0.79, 40.8, -8.0, 40.8, 0.0);
+
+    // Entry grate cover at Biohazard Hub West wall (X = -3.42, Z = 20.0)
+    const hubVentPivot = new THREE.Group();
+    hubVentPivot.position.set(-3.2, 1.32, 20.0);
+    hubVentPivot.rotation.y = Math.PI / 2;
+    const hubGrateCol = addBox(hubVentPivot, 1.50, 1.28, 0.08, 0, -0.66, 0, MAT.darkBeam, true);
+    for (let s = -1.16; s <= -0.14; s += 0.13) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.032, 0.11), MAT.chrome);
+      slat.position.set(0, s, 0.01);
+      slat.rotation.x = 0.38;
+      hubVentPivot.add(slat);
+    }
+    const hubVentState = { pivot: hubVentPivot, collider: hubGrateCol, isOpen: false };
+    hubVentPivot.traverse((c) => {
+      if (c.isMesh) {
+        c.userData.onInteract = () => {
+          hubVentState.isOpen = !hubVentState.isOpen;
+          if (typeof window.showStatusToast === "function") {
+            window.showStatusToast(
+              hubVentState.isOpen
+                ? "Biohazard Hub vent adjusted OPEN — Press [C] to crawl inside!"
+                : "Biohazard Hub vent adjusted CLOSED.",
+              "#38bdf8"
+            );
+          }
+        };
+      }
+    });
+    sector3VentGrates.push(hubVentState);
+    mapContainer.add(hubVentPivot);
+
+    // ---------------------------------------------------------
+    // 7. EAST WING -> SECTOR 4 HEAVY CONTAINMENT BULKHEAD (X = +36, Z = 0)
     // ---------------------------------------------------------
     buildHallSegment(mapContainer, 9.0, 0, 22.0 - hw, 0, MAT.stripeRed);
     buildJunction(mapContainer, 22.0, 0, { N: true, S: false, E: true, W: true }, MAT.stripeRed);
+    buildTJunctionProps(mapContainer, 22.0, 0, "S");
     buildHallSegment(mapContainer, 22.0 + hw, 0, 35.6, 0, MAT.stripeRed);
 
-    // Upper Catwalk spanning East Transit Corridor & overlooking the East (T) Junction
     buildCatwalkBridge(mapContainer, 9.0, 0, 24.0, 0, CATWALK_Y, 2.2);
     buildCagedLadder(mapContainer, 23.5, 2.2, 0, 0, CATWALK_Y);
 
-    // Flanking security turrets & observation windows before Sector 4 Bulkhead
     [-2.4, 2.4].forEach((tz) => {
       addBox(mapContainer, 0.85, 1.35, 0.85, 33.8, 0.675, tz, MAT.darkBeam, true);
-      addCyl(mapContainer, 0.28, 0.34, 0.45, 14, 33.8, 1.55, tz, MAT.chrome, false);
-      const barrel = addCyl(mapContainer, 0.06, 0.06, 0.95, 10, 33.3, 1.55, tz, MAT.alarmRed, false);
+      addCyl(mapContainer, 0.28, 0.34, 0.45, 16, 33.8, 1.55, tz, MAT.chrome, false);
+      const barrel = addCyl(mapContainer, 0.06, 0.06, 0.95, 12, 33.3, 1.55, tz, MAT.alarmRed, false);
       barrel.rotation.z = Math.PI / 2;
     });
 
@@ -1277,7 +1514,7 @@
     );
 
     // ---------------------------------------------------------
-    // 7. ROAMING ENTITIES, SECURITY & SCP-999 SLIME TRAILS
+    // 8. ROAMING ENTITIES & SECTOR 3 PERSONNEL
     // ---------------------------------------------------------
     if (typeof window.spawnNPC === "function") {
       window.spawnNPC("scp999", -3.5, 0, 2.5, { name: "SCP-999" });
@@ -1287,18 +1524,65 @@
       window.spawnNPC("NU-7", 14.0, 0, -12.0, { name: "Nu7-Sergeant-Alpha" });
       window.spawnNPC("NU-7", 28.0, 0, 0.0, { name: "Nu7-Turret-Guard" });
       window.spawnNPC("beta7", 0.0, 0, 16.0, { name: "Beta7-Bio-Lead" });
+      window.spawnNPC("beta7", 13.5, 0, 41.0, { name: "Beta7-Synthesis-Spec" });
       window.spawnNPC("guard", -18.0, 0, 0.0, { name: "MCZ-West-Guard" });
-      window.spawnNPC("scientest", 5.5, CATWALK_Y + 0.05, -29.0, { name: "Dr. Hamm (049 Deck)" });
+      window.spawnNPC("scientest", 5.2, CATWALK_Y + 0.05, -29.0, { name: "Dr. Hamm (049 Deck)" });
     }
 
     // ---------------------------------------------------------
-    // 8. PER-FRAME DOOR ANIMATION, ELEVATOR LIFT & SCP-999 TRAILS
+    // 9. PER-FRAME CATWALK SUPPORT, VENT GRATE ADJUSTMENT & DOORS
     // ---------------------------------------------------------
     let trailSpawnTimer = 0;
 
     function updateSector3Frame(dt) {
       if (typeof current_map !== "undefined" && current_map !== "Sector3") return;
 
+      // 1. Elevated Catwalk & Freight Elevator Floor Support
+      if (typeof Player_X !== "undefined" && typeof Player_Z !== "undefined" && typeof Player_Y !== "undefined") {
+        let supportedDeckY = null;
+
+        if (atriumElevator && atriumElevator.cage) {
+          const cx = atriumElevator.cage.position.x;
+          const cz = atriumElevator.cage.position.z;
+          const deckY = atriumElevator.cage.position.y;
+          if (Math.abs(Player_X - cx) <= 1.55 && Math.abs(Player_Z - cz) <= 1.55) {
+            if (Player_Y >= deckY - 0.45 && Player_Y <= deckY + 1.2) {
+              supportedDeckY = deckY + 0.04;
+            }
+          }
+        }
+
+        if (supportedDeckY === null) {
+          for (let i = 0; i < catwalkDeckZones.length; i++) {
+            const z = catwalkDeckZones[i];
+            if (Player_X >= z.minX && Player_X <= z.maxX && Player_Z >= z.minZ && Player_Z <= z.maxZ) {
+              if (Player_Y >= z.deckY - 0.55 && Player_Y <= z.deckY + 0.65) {
+                supportedDeckY = z.deckY + 0.04;
+                break;
+              }
+            }
+          }
+        }
+
+        if (supportedDeckY !== null && Player_Y <= supportedDeckY + 0.08) {
+          Player_Y = supportedDeckY;
+          if (typeof velocityY !== "undefined" && velocityY < 0) velocityY = 0;
+          if (typeof isGrounded !== "undefined") isGrounded = true;
+          if (typeof camera !== "undefined" && camera) {
+            const eyeH = typeof isCrouching !== "undefined" && isCrouching ? 0.80 : 1.68;
+            camera.position.y = Player_Y + eyeH;
+          }
+        }
+      }
+
+      // 2. Adjustable Vent Grate Swing Animation (Swings upward 105° when open so player fits crouching!)
+      for (let i = 0; i < sector3VentGrates.length; i++) {
+        const v = sector3VentGrates[i];
+        const targetRot = v.isOpen ? Math.PI * 0.58 : 0;
+        v.pivot.rotation.x += (targetRot - v.pivot.rotation.x) * Math.min(1, dt * 8);
+      }
+
+      // 3. Hydraulic Blast Doors Animation
       for (let i = 0; i < sector3Doors.length; i++) {
         const d = sector3Doors[i];
         const targetL = d.isOpen ? -2.55 : -0.85;
@@ -1307,6 +1591,7 @@
         d.rightGroup.position.x += (targetR - d.rightGroup.position.x) * Math.min(1, dt * 4);
       }
 
+      // 4. Three-Story Freight Cage Elevator Transit
       if (atriumElevator && atriumElevator.cage) {
         const dy = atriumElevator.targetY - atriumElevator.cage.position.y;
         if (Math.abs(dy) > 0.01) {
@@ -1315,18 +1600,17 @@
           if (atriumElevator.counterweight) {
             atriumElevator.counterweight.position.y -= step;
           }
-          // Lift player smoothly if standing inside the cage
           if (
             typeof Player_X !== "undefined" &&
             Math.abs(Player_X - atriumElevator.cage.position.x) <= 1.55 &&
             Math.abs(Player_Z - atriumElevator.cage.position.z) <= 1.55
           ) {
-            Player_Y = atriumElevator.cage.position.y + 0.05;
+            Player_Y = atriumElevator.cage.position.y + 0.04;
           }
         }
       }
 
-      // Dynamic translucent orange wet-slime trails left behind by SCP-999
+      // 5. SCP-999 Translucent Orange Wet-Slime Trails
       trailSpawnTimer += dt;
       if (trailSpawnTimer >= 0.45 && Array.isArray(activeNPCs)) {
         trailSpawnTimer = 0;
